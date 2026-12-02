@@ -44,7 +44,7 @@ Ce qui est déjà fait et contrôlé sur ce poste, tu n'as pas à le refaire :
 | Base de données | **`buildwise`** créée et peuplée : 32 composants, 44 constats de compatibilité |
 | Tables | 6 tables en InnoDB / utf8mb4, 6 clés primaires, 3 clés uniques et **7 clés étrangères** : 6 `ON DELETE CASCADE` + `fk_benchmarks_paired` en `ON DELETE SET NULL` (voir [section 10](#10-les-6-tables-de-la-base)) |
 | Extensions PHP | `pdo_mysql` et `mbstring` chargées |
-| Diagnostic | `http://localhost/BuildWise-MySQL/backend/check.php` → **31 tests sur 31 réussis** |
+| Diagnostic | `backend/check.php` de **ce dépôt** → **50 tests sur 50 réussis** (clé de chiffrement réglée + base migrée) ; **49 sur 49** quand la clé est réglée sur une base **non migrée** ; **41 sur 42 sans clé**, la seule ligne rouge disant alors précisément qu'aucune clé n'est réglée. Vérifié sous Apache 2.4 + PHP 8.2.12 + MariaDB 10.4.32 |
 | Sauvegarde | dossier `backups/` : dump SQL complet, **restauré et vérifié** sur un serveur de test séparé |
 | Site | les 11 pages s'affichent avec les données de MySQL, aucune erreur console |
 | Prix et FPS | **20 prix vérifiés, 0 mesure de FPS** : les prix viennent de boutiques algériennes contrôlées à la main (13 pour les 6 processeurs, 7 pour les 6 cartes graphiques) ; les FPS restent à saisir (voir [section 8](#8-saisir-tes-vrais-prix-et-tes-vrais-fps)) |
@@ -160,7 +160,11 @@ Le site ne se lance pas avec Conda. Il a besoin d'un serveur, et c'est XAMPP qui
    ses 6 tables et ses 32 composants — [section 4](#4-créer-la-base-de-données).
 5. Laisse `backend/config.php` tel quel (les réglages par défaut de XAMPP conviennent) —
    [section 5](#5-configurer-la-connexion-php).
-6. Ouvre <http://localhost/BuildWise-MySQL/backend/check.php> : les 31 tests doivent être verts —
+6. Ouvre <http://localhost/BuildWise-MySQL/backend/check.php> : tous les tests doivent être verts.
+   À cette étape, aucune clé de chiffrement n'est encore réglée : la page compte donc
+   **42 lignes et une seule reste rouge**, « Clé de chiffrement chargée » — elle dit la vérité,
+   pas une panne. Après avoir réglé la clé, la page compte **50 lignes** si la base a les colonnes
+   `*_enc` (migration faite), **49** si elle ne les a pas encore — et tout est vert dans les deux cas
    [section 7](#7-vérifier-que-tout-fonctionne).
 7. Ouvre <http://localhost/BuildWise-MySQL/> pour le site et
    <http://localhost/BuildWise-MySQL/admin.html> pour la saisie des prix et des FPS.
@@ -365,6 +369,42 @@ information — jamais directement à MySQL, qu'il ne sait pas interroger.
 > (`BUILDWISE_DB_PASSWORD`, etc.) sans toucher au fichier. Utile si tu ne veux pas enregistrer un
 > mot de passe dans le code.
 
+### Chiffrer la liaison PHP → MySQL (TLS)
+
+Le projet sait chiffrer la ligne entre PHP et MySQL, **mais il ne le prétend jamais sans l'avoir
+constaté**. Cinq réglages s'ajoutent aux précédents, dans `backend/env.php` (jamais dans le code
+public) :
+
+```php
+define('BUILDWISE_DB_TLS', 'auto');        // 'off' | 'auto' | 'required'
+define('BUILDWISE_DB_SSL_CA', '');         // chemin du .pem de l'autorité de certification
+define('BUILDWISE_DB_SSL_CERT', '');       // facultatif : TLS avec certificat client
+define('BUILDWISE_DB_SSL_KEY', '');        // facultatif : la clé qui va avec
+define('BUILDWISE_DB_SSL_VERIFY', 'true'); // vérifier l'identité du serveur
+```
+
+Trois modes, et ce qu'ils font vraiment :
+
+| Mode | Comportement |
+|---|---|
+| `off` | on ne demande pas TLS du tout. |
+| `auto` (défaut) | TLS seulement si un `BUILDWISE_DB_SSL_CA` est fourni. Sans CA, la connexion part **en clair** — c'est le cas de XAMPP, dont le MariaDB local démarre sans certificat (`have_ssl = DISABLED`). |
+| `required` | la connexion est **refusée** si le serveur ne chiffre pas. Aucun retour silencieux en clair. |
+
+Ce n'est pas le réglage qui dit la vérité, c'est le serveur : `backend/check.php` lit
+`SHOW SESSION STATUS LIKE 'Ssl_cipher'` après connexion et affiche l'algorithme réellement négocié
+(`TLS13-AES128-GCM-SHA256`, par exemple) ou « Non chiffré ». Voir la [section 7](#7-verifier-que-tout-fonctionne).
+
+> Hébergement gratuit : chez InfinityFree, PHP et MySQL sont **tous les deux sur les serveurs de
+> l'hébergeur** — un administrateur confirme qu'on ne peut pas interroger la base d'un compte gratuit
+> depuis l'extérieur du compte, donc cette liaison ne traverse pas Internet. Le même administrateur
+> indique que les connexions chiffrées ne sont pas refusées, mais l'hébergeur ne publie pas
+> l'autorité de certification de son serveur MySQL : sans ce fichier `.pem`, `mysqlnd` ne négocie pas
+> TLS et PHP ne peut pas vérifier l'identité du serveur. Ces deux informations viennent de
+> l'hébergeur ; elles n'ont pas pu être mesurées depuis ce poste, qui n'a pas les droits MySQL en
+> ligne. Le projet reste donc en `auto` et `check.php` écrit ce qu'il constate, sans rien inventer.
+> Ce qui, lui, est vérifiable par toi : la ligne **navigateur → site** doit passer par `https://`.
+
 ---
 
 ## 6. Ouvrir le site
@@ -395,13 +435,18 @@ Ouvre cette adresse, c'est la page de diagnostic du projet :
 http://localhost/BuildWise-MySQL/backend/check.php
 ```
 
-Elle vérifie **31 points** et te les affiche en vert ou en rouge : version de PHP, extensions
+Elle vérifie **35 points** et te les affiche en vert ou en rouge : version de PHP, extensions
 `pdo_mysql` et `mbstring`, connexion MySQL, existence des 6 tables, nombre de lignes, la présence
 des deux colonnes ajoutées le 10/11/2026 (`component_prices.verified_at` et
 `benchmarks.paired_component_id`), puis un vrai cycle INSERT → SELECT → UPDATE → DELETE, le tout
 **dans une transaction annulée à la fin** (rien ne reste dans ta base, même pas en cas de plantage).
 Elle teste aussi qu'une référence inexistante est refusée par les clés étrangères et qu'une tentative
 d'injection SQL est neutralisée.
+
+Quatre de ces points concernent la sécurité et **ne se contentent pas d'un réglage écrit dans le
+code** : la page relit sur le serveur `Ssl_cipher` et `Ssl_version` (l'algorithme réellement négocié
+entre PHP et MySQL, ou « Non chiffré »), les options PDO verrouillées à la connexion, la présence
+des 9 règles de protection du `.htaccess`, et l'absence d'identifiant dans le JavaScript public.
 
 Chaque ligne en rouge donne **ce qu'il faut corriger**, en français.
 
@@ -693,10 +738,31 @@ Elles ne sont pas décoratives : le code les applique, et les tests les vérifie
 * Le mot de passe d'administration lui-même n'est écrit nulle part : seul son empreinte bcrypt
   vit dans `backend/admin-credentials.php`, et `admin.js` ne fait que le demander à l'écran pour
   le transmettre à `backend/login.php`.
-* Le `.htaccess` de la racine ferme `/backups/`, `/database/`, `/_reference/`, tous les `.sql`,
-  `backend/env.php` et `backend/admin-credentials.php`, et il désactive les listes de fichiers.
+* Le `.htaccess` de la racine ferme `/backups/`, `/database/`, `/_reference/`, `/backend/state/`,
+  tous les `.sql`, `.log`, `.ini`, `.pem`, `.crt`, `.key`, `backend/env.php`,
+  `backend/admin-credentials.php` et les trois fichiers que le backend inclut
+  (`backend/config.php`, `auth.php`, `helpers.php`), et il désactive les listes de fichiers. Les
+  `require_once` du backend lisent ces fichiers **sur le disque**, pas par une URL : les bloquer ne
+  casse aucune fonction.
 * Les noms de colonnes et de tables ne viennent jamais du navigateur : ils sont choisis dans le
   code PHP à partir de listes fixes.
+* La liaison PHP → MySQL peut être chiffrée en TLS et le projet **vérifie le résultat sur le
+  serveur** (`Ssl_cipher`) au lieu de supposer que le réglage a suffi ; en `required`, une connexion
+  qui ne chiffre pas est refusée au lieu de repasser en clair. Sans certificat fourni par
+  l'hébergeur, aucune protection n'est simulée : `check.php` écrit « Non chiffré »
+  ([section 5](#chiffrer-la-liaison-php--mysql-tls)).
+* Cookie de session : `HttpOnly`, `SameSite=Lax`, `path=/`, et `Secure` dès que la requête arrive en
+  HTTPS — un identifiant volé ne donne plus la session depuis une autre page. L'identifiant est
+  régénéré à chaque connexion et l'ancien est vidé (`session_regenerate_id(true)`,
+  `session.use_strict_mode`).
+* Les tentatives ratées sont comptées **par adresse IP**, pas seulement par cookie : le registre
+  `backend/state/login-throttle.json` ne stocke qu'une empreinte SHA-256 de l'adresse et deux nombres,
+  jamais l'IP en clair ni un mot de passe. Cinq échecs ferment la porte 300 secondes, et changer de
+  navigateur n'y change rien.
+* Toute écriture (POST, PUT, DELETE) exige le jeton CSRF remis par `login.php` après connexion, via
+  l'en-tête `X-BuildWise-Csrf` ; l'absence de jeton répond 403, l'absence de session répond 401.
+* Les erreurs ne publient jamais un secret : le message technique d'une connexion MySQL refusée part
+  dans le journal PHP (`error_log`) et la réponse au navigateur reste générale.
 
 ---
 

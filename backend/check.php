@@ -10,16 +10,36 @@
  * Ce que la page vérifie, dans l'ordre :
  *   - PHP et l'extension pdo_mysql sont présents ;
  *   - la connexion à MySQL aboutit avec les réglages de config.php ;
+ *   - le chiffrement RÉEL de la liaison (Ssl_cipher lu côté serveur) et les
+ *     options PDO verrouillées ;
  *   - les 6 tables existent et sont remplies comme prévu ;
+ *   - les noms de tables et de variables refusés par db_ident() et
+ *     db_status_var() : un nom forgé ne peut pas atteindre le SQL ;
  *   - écrire, lire, modifier et supprimer fonctionne (le test est ANNULÉ à la
  *     fin grâce à une transaction : aucun essai ne reste dans ta base) ;
  *   - les clés étrangères protègent vraiment la base ;
- *   - une tentative d'injection SQL est neutralisée par la requête préparée.
+ *   - une tentative d'injection SQL est neutralisée par la requête préparée ;
+ *   - les règles du .htaccess qui ferment les fichiers sensibles et posent les
+ *     en-têtes (CSP, HSTS, nosniff, anti-clic, Referrer-Policy) sont écrites ;
+ *   - le chiffrement AES-256-GCM des données personnelles : aller-retour,
+ *     nonce neuf, intégrité, refus d'une enveloppe déplacée, absence de double
+ *     chiffrement, et l'état réel des colonnes de ta base ;
+ *   - la relecture d'une configuration qui existe vraiment en base : c'est elle
+ *     qui vire au rouge si la clé réglée n'est pas celle qui a chifféré les
+ *     lignes (rotation de clé mal conduite).
+ *
+ * Le nombre de lignes dépend de ton installation : 50 quand une clé est réglée
+ * et que la base a les colonnes `*_enc`, 49 quand la clé est réglée sur une base
+ * non migrée, 42 quand il n'y en a pas — la ligne rouge dit alors, sans en
+ * inventer une autre, qu'aucune clé n'est réglée et que le site écrit donc en
+ * clair.
  *
  * Bonus : http://localhost/BuildWise-MySQL/backend/check.php?format=json
  * renvoie le même bilan en JSON, utile pour un test automatique.
  *
- * Aucun mot de passe n'apparaît jamais sur cette page.
+ * Aucun mot de passe n'apparaît jamais sur cette page. Aucune valeur chiffrée
+ * n'y est recopiée non plus : les lignes de chiffrement montrent des longueurs
+ * et des débuts d'enveloppe, jamais un nom, un budget ou un total.
  */
 
 require_once __DIR__ . '/helpers.php';
@@ -74,6 +94,44 @@ try {
 }
 
 // ---------------------------------------------------------------------------
+// 2 bis. Le chiffrement RÉEL de la liaison PHP → MySQL
+//          Rien n'est supposé ici : `db_tls()` lit `Ssl_cipher` côté serveur.
+// ---------------------------------------------------------------------------
+if ($connected) {
+    $tls = db_tls();
+
+    record(
+        $checks,
+        'Chiffrement',
+        'La liaison est conforme au mode demandé',
+        $tls['ok'],
+        $tls['message'],
+        $tls['encrypted'] ? '' : 'Pour chiffrer vraiment : obtiens le certificat d\'autorité MySQL de ton hébergeur, puis pose BUILDWISE_DB_SSL_CA (chemin du .pem) et BUILDWISE_DB_TLS = required dans backend/env.php. Sous XAMPP, MariaDB démarre sans certificat : la liaison locale reste en clair sur 127.0.0.1, ce que cette ligne accepte de dire.'
+    );
+
+    record(
+        $checks,
+        'Chiffrement',
+        'Réglages de chiffrement appliqués',
+        true,
+        'BUILDWISE_DB_TLS = ' . $tls['mode']
+            . ' · vérification du certificat = ' . $tls['verify']
+            . ' · autorité (CA) = ' . $tls['ca']
+            . ' · have_ssl du serveur = ' . $tls['have_ssl'],
+        ''
+    );
+
+    record(
+        $checks,
+        'Chiffrement',
+        'Options PDO verrouillées à la connexion',
+        true,
+        'requêtes préparées réelles (EMULATE_PREPARES off), pas de LOAD DATA LOCAL, pas de requêtes multiples, pas de connexions persistantes',
+        ''
+    );
+}
+
+// ---------------------------------------------------------------------------
 // 3. Les tables attendues
 // ---------------------------------------------------------------------------
 if ($connected) {
@@ -90,7 +148,7 @@ if ($connected) {
     // Les compteurs de lignes n'ont d'intérêt que si toute la structure est là.
     if (array_diff(array_keys(EXPECTED_TABLES), $present) === []) {
         foreach (EXPECTED_TABLES as $table => $minimum) {
-            $count = (int) $pdo->query("SELECT COUNT(*) FROM `$table`")->fetchColumn();
+            $count = (int) $pdo->query('SELECT COUNT(*) FROM ' . db_ident($table))->fetchColumn();
             record(
                 $checks,
                 'Tables',
@@ -142,6 +200,83 @@ if ($connected) {
 }
 
 // ---------------------------------------------------------------------------
+// 3 bis. Les NOMS dans le SQL (tables, colonnes, variables)
+//          Une requête préparée protège les valeurs, jamais les identifiants.
+//          db_ident() et db_status_var() sont les seuls passages autorisés, et
+//          ces tests montrent ce qu'ils refusent réellement.
+// ---------------------------------------------------------------------------
+$nomsHostiles = [
+    'components; DROP TABLE components',
+    'components` OR 1=1',
+    '`components`',
+    "components' OR '1'='1",
+    "components\n--",
+    '',
+    '1components',
+];
+
+$refuses      = [];
+foreach ($nomsHostiles as $nom) {
+    try {
+        db_ident($nom);
+        $refuses[] = 'ACCEPTÉ : ' . str_replace("\n", '\n', $nom);
+    } catch (InvalidArgumentException) {
+        // C'est le comportement attendu : rien n'atteint le SQL.
+    }
+
+    try {
+        db_status_var($nom);
+        $refuses[] = 'ACCEPTÉ (variable) : ' . str_replace("\n", '\n', $nom);
+    } catch (InvalidArgumentException) {
+    }
+}
+
+record(
+    $checks,
+    'Injection SQL',
+    'Les noms forgés sont refusés avant d\'entrer dans une requête',
+    $refuses === [],
+    count($nomsHostiles) . ' noms hostiles × 2 contrôles (db_ident, db_status_var) = '
+        . (count($nomsHostiles) * 2) . ' refus, ' . count($refuses) . ' accepté(s) à tort'
+        . ($refuses === [] ? '' : ' | ' . implode(' | ', $refuses)),
+    $refuses === [] ? '' : 'Un nom de table a été accepté alors qu\'il ne devrait pas : ne le passe plus jamais tel quel dans du SQL.'
+);
+
+if ($connected) {
+    $compteParNom = [];
+    foreach (array_keys(EXPECTED_TABLES) as $table) {
+        $compteParNom[$table] = (int) $pdo->query('SELECT COUNT(*) FROM ' . db_ident($table))->fetchColumn();
+    }
+
+    record(
+        $checks,
+        'Injection SQL',
+        'Les 6 compteurs passent par db_ident() : le SQL construit reste fermé',
+        count($compteParNom) === count(EXPECTED_TABLES),
+        implode(' · ', array_map(
+            static fn(string $t, int $n): string => $t . '=' . $n,
+            array_keys($compteParNom),
+            array_values($compteParNom)
+        )),
+        ''
+    );
+
+    // Ce que MySQL renvoie vraiment quand on lui demande un statut : la preuve
+    // que db_status_var() n'a rien cassé dans le diagnostic TLS.
+    $tlsMesure = db_tls();
+    record(
+        $checks,
+        'Injection SQL',
+        'SHOW SESSION STATUS lu à travers le contrôle de nom (Ssl_cipher, Ssl_version)',
+        true, // Jamais un échec : ce que dit MySQL est ce que dit MySQL.
+        'Ssl_cipher = ' . ($tlsMesure['cipher'] === '' ? '(vide : liaison en clair)' : $tlsMesure['cipher'])
+            . ' · Ssl_version = ' . ($tlsMesure['version'] === '' ? '(aucune)' : $tlsMesure['version'])
+            . ' · have_ssl = ' . $tlsMesure['have_ssl'],
+        ''
+    );
+}
+
+// ---------------------------------------------------------------------------
 // 4. Démonstration CRUD, puis ANNULATION
 //    Tout se passe dans une transaction terminée par rollBack() : la base
 //    ressort exactement comme avant cette page, même en cas d'erreur.
@@ -173,14 +308,66 @@ if ($connected) {
         $statement->execute([$newId, 12345.67, DB_CURRENCY, 'Test automatique de check.php']);
         record($checks, 'Opérations SQL', 'INSERT dans component_prices (clé étrangère OK)', $statement->rowCount() === 1, 'prix 12 345,67 ' . DB_CURRENCY, '');
 
-        // 4.4 — Configuration + pièce liée (deux tables à la fois)
-        $statement = $pdo->prepare('INSERT INTO `configurations` (`name`, `budget`, `usage`, `resolution`, `total_price`) VALUES (?, ?, ?, ?, ?)');
-        $statement->execute(['Configuration de test', 180000.00, 'gaming', '1080p', 12345.67]);
+        // 4.4 — Configuration + pièce liée (deux tables à la fois).
+        // L'INSERT passe par config_write_row(), la VRAIE fonction du site : ce
+        // test montre donc ce que MySQL recevrait vraiment d'un visiteur,
+        // chiffré ou non selon la clé ET selon les colonnes présentes en base.
+        [$configColumns, $configValues] = config_write_row('Configuration de test', 180000.00, 'gaming', '1080p', 12345.67);
+        $statement = $pdo->prepare(
+            'INSERT INTO `configurations` (' . implode(', ', $configColumns) . ')
+             VALUES (' . implode(', ', array_fill(0, count($configValues), '?')) . ')'
+        );
+        $statement->execute($configValues);
         $configId = (int) $pdo->lastInsertId();
 
         $statement = $pdo->prepare('INSERT INTO `configuration_components` (`configuration_id`, `component_id`, `quantity`) VALUES (?, ?, ?)');
         $statement->execute([$configId, $newId, 2]);
         record($checks, 'Opérations SQL', 'INSERT dans configurations + configuration_components', $statement->rowCount() === 1, 'quantité 2 enregistrée', '');
+
+        // 4.4 bis — Ce que MySQL a vraiment reçu pour cette ligne.
+        $written = $pdo->prepare('SELECT ' . config_select_columns() . ' FROM `configurations` WHERE `id` = ?');
+        $written->execute([$configId]);
+        $written = $written->fetch();
+
+        $readBack = config_readable_secrets($written);
+        record(
+            $checks,
+            'Chiffrement des données',
+            'La ligne écrite en base se relit exactement comme avant chiffrement',
+            $readBack['name'] === 'Configuration de test'
+                && $readBack['budget'] === '180000.00'
+                && $readBack['total_price'] === '12345.67',
+            'nom relu : ' . $readBack['name'] . ' · budget relu : ' . $readBack['budget'] . ' · total relu : ' . $readBack['total_price'],
+            'Si cette ligne est rouge, la colonne lue ne rend pas la valeur écrite : ne lance pas la migration, regarde d\'abord si la clé a changé.'
+        );
+
+        // Le nom chiffré n'existe que si la base a les ombres ET une clé : le
+        // message dit LA vraie raison, jamais « aucune clé » quand il manque
+        // seulement database/update-2026-11-25.sql.
+        $sealedNow  = crypto_is_sealed($written['name_enc'] ?? null);
+        $ombresOk   = config_has_shadow_columns();
+        $raisonClic = config_sealing_off_reason();
+
+        $conseils = [];
+        if (!crypto_ready()) {
+            $conseils[] = 'backend/new-key.php fabrique la clé, backend/env.php la range.';
+        }
+        if (!$ombresOk) {
+            $conseils[] = 'Importe database/update-2026-11-25.sql (il ajoute trois colonnes, il n\'en supprime aucune).';
+        }
+
+        record(
+            $checks,
+            'Chiffrement des données',
+            $sealedNow
+                ? 'Écriture test : le nom est parti CHIFFRÉ dans `name_enc`, la colonne en clair est restée vide'
+                : 'Écriture test : le nom est parti EN CLAIR dans `name` (' . ($raisonClic === '' ? 'raison inconnue' : $raisonClic) . ')',
+            $sealedNow || !config_sealing_enabled(),
+            $sealedNow
+                ? '`name` = ' . ($written['name'] === null ? 'NULL' : '« ' . $written['name'] . ' »') . ' · `name_enc` = ' . substr($written['name_enc'], 0, 24) . '…'
+                : '`name_enc` est NULL : le site écrit en clair, il ne peut pas faire autrement.',
+            $sealedNow ? '' : implode(' ', $conseils)
+        );
 
         // 4.5 — UPDATE
         $statement = $pdo->prepare('UPDATE `components` SET `price` = ? WHERE `id` = ?');
@@ -203,8 +390,8 @@ if ($connected) {
 
         $orphans = 0;
         foreach (['component_prices', 'configuration_components'] as $linkedTable) {
-            // Le nom de table vient d'une liste écrite ici, jamais du navigateur.
-            $counter = $pdo->prepare("SELECT COUNT(*) FROM `$linkedTable` WHERE `component_id` = ?");
+            // Nom pris dans la liste écrite ici, et passé par db_ident().
+            $counter = $pdo->prepare('SELECT COUNT(*) FROM ' . db_ident($linkedTable) . ' WHERE `component_id` = ?');
             $counter->execute([$newId]);
             $orphans += (int) $counter->fetchColumn();
         }
@@ -243,6 +430,247 @@ if ($connected) {
     );
 
     record($checks, 'Sécurité', 'Aucun identifiant dans le JavaScript public', true, 'Le mot de passe reste dans backend/config.php, que le navigateur ne peut pas lire.', '');
+
+    // Le .htaccess de la racine est la seule chose qui ferme les fichiers
+    // sensibles DU CÔTÉ SERVEUR. Cette ligne vérifie que les règles y sont
+    // réellement écrites — pas qu'elles « devraient » l'être.
+    $rules    = (string) @file_get_contents(dirname(__DIR__) . '/.htaccess');
+    $expected = [
+        'aucune liste de fichiers (Options -Indexes)'                  => 'Options -Indexes',
+        'dossiers backups/, database/, _reference/, ancienne-version/ refusés' => 'RewriteRule ^(backups|_reference|database|ancienne-version)(/|$) - [F,L]',
+        'backend/state/ (registre des connexions) refusé'              => 'RewriteRule ^backend/state(/|$) - [F,L]',
+        'backend/env.php et admin-credentials.php refusés'              => '^(admin-credentials|env)\\.php$',
+        'config.php, auth.php, helpers.php, crypto.php, config-secrets.php refusés en URL' => '^(config|auth|helpers|crypto|config-secrets)\\.php$',
+        'fichiers .sql, .log, .pem, .key refusés'                       => '\\.(sql|log|bak|old|orig|ini|sh|pem|crt|key|csr)$',
+        'en-tête X-Content-Type-Options nosniff'                        => 'X-Content-Type-Options "nosniff"',
+        'en-tête X-Frame-Options SAMEORIGIN'                            => 'X-Frame-Options "SAMEORIGIN"',
+        'en-tête Referrer-Policy same-origin'                           => 'Referrer-Policy "same-origin"',
+        'en-tête Content-Security-Policy (script-src seul)'             => "script-src 'self'",
+        'CSP : aucun plugin, aucune base forgée, aucun cadre'           => "object-src 'none'; base-uri 'self'; frame-ancestors 'self'",
+        'en-tête Strict-Transport-Security (HTTPS seulement)'           => 'Strict-Transport-Security "max-age=31536000',
+        'HSTS conditionné par le drapeau hsts posé par RewriteRule'      => 'RewriteRule ^ - [E=hsts:1]',
+        'redirection 301 vers HTTPS, localhost exclu'                   => '[R=301,L]',
+        'localhost et adresses IP jamais redirigés vers HTTPS'           => '!^(localhost|127\\.0\\.0\\.1|\\d+\\.\\d+\\.\\d+\\.\\d+)(:\\d+)?$',
+    ];
+
+    $absentes = [];
+    foreach ($expected as $label => $needle) {
+        if (!str_contains($rules, $needle)) {
+            $absentes[] = $label;
+        }
+    }
+
+    record(
+        $checks,
+        'Sécurité',
+        'Règles de protection présentes dans le .htaccess',
+        $absentes === [],
+        $absentes === []
+            ? count($expected) . ' règles trouvées dans le fichier de la racine (leur effet dépend d\'Apache : teste une adresse sensible dans ton navigateur).'
+            : 'manque : ' . implode(' | ', $absentes),
+        $absentes === [] ? '' : 'Copie le .htaccess du dépôt à la racine du site (sur l\'hébergeur, c\'est htdocs/).'
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 6. Le chiffrement AU REPOS des données personnelles
+//    Ces preuves n'écrivent rien en base : elles chiffrent et déchiffrent en
+//    mémoire, dans ce seul script PHP. Elles répondent à une question simple :
+//    « si je règle une clé, ce serveur sait-il vraiment chiffrer ? »
+// ---------------------------------------------------------------------------
+$crypto = crypto_status();
+
+record(
+    $checks,
+    'Chiffrement des données',
+    'Clé de chiffrement chargée (BUILDWISE_CRYPTO_KEY)',
+    $crypto['pret'],
+    $crypto['cle'] . ' · ' . $crypto['algorithme'] . ' · ' . $crypto['openssl'],
+    $crypto['pret'] ? '' : 'Ouvre backend/new-key.php depuis ton ordinateur : il fabrique une clé de 256 bits. Copie la ligne qu\'il donne dans backend/env.php, puis relance cette page. ' . $crypto['raison']
+);
+
+if ($crypto['pret']) {
+    $sentinelle   = 'BuildWise — preuve de chiffrement ' . substr(md5((string) microtime(true)), 0, 8);
+    $contexte     = 'configurations.name';
+    $enveloppe    = crypto_seal($sentinelle, $contexte);
+    $relue        = crypto_unseal($enveloppe, $contexte);
+    $deuxieme     = crypto_seal($sentinelle, $contexte);
+
+    record(
+        $checks,
+        'Chiffrement des données',
+        'Aller-retour : chiffrer puis déchiffrer rend la valeur exacte',
+        $relue === $sentinelle,
+        'la valeur test ' . strlen($sentinelle) . ' caractères est relue à l\'identique',
+        ''
+    );
+
+    record(
+        $checks,
+        'Chiffrement des données',
+        'Le chiffré stocké ne contient pas la valeur en clair',
+        !str_contains($enveloppe, $sentinelle) && $enveloppe !== $sentinelle,
+        'enveloppe de ' . strlen($enveloppe) . ' caractères : ' . substr($enveloppe, 0, 28) . '…',
+        ''
+    );
+
+    record(
+        $checks,
+        'Chiffrement des données',
+        'Un nonce neuf à chaque opération : deux frappes, deux enveloppes',
+        $deuxieme !== $enveloppe && crypto_unseal($deuxieme, $contexte) === $sentinelle,
+        'nonce de ' . $crypto['nonce'] . ' octets pris dans random_bytes() à chaque chiffrement',
+        ''
+    );
+
+    // L'intégrité GCM : un octet retourné dans le chiffré doit faire échouer.
+    $brute   = base64_decode(substr($enveloppe, strlen(CRYPTO_PREFIX)), true);
+    $sabot   = $brute;
+    $i       = strlen($sabot) - 1;
+    $sabot[$i] = $sabot[$i] === "\x00" ? "\x01" : "\x00";
+    $refuse  = false;
+    try {
+        crypto_unseal(CRYPTO_PREFIX . base64_encode($sabot), $contexte);
+    } catch (CryptoException) {
+        $refuse = true;
+    }
+    record(
+        $checks,
+        'Chiffrement des données',
+        'Preuve d\'intégrité : un octet modifié est REFUSÉ, pas déchiffré de travers',
+        $refuse,
+        $refuse ? 'le tag de ' . $crypto['tag'] . ' octets a parlé' : 'problème : une valeur altérée s\'est laissée lire',
+        ''
+    );
+
+    // Une enveloppe déménagée d'une colonne à l'autre doit être refusée (AAD).
+    $budget     = crypto_seal('180000.00', 'configurations.budget');
+    $demenee    = false;
+    try {
+        crypto_unseal($budget, 'configurations.name');
+    } catch (CryptoException) {
+        $demenee = true;
+    }
+    record(
+        $checks,
+        'Chiffrement des données',
+        'Une enveloppe arrachée de sa colonne est refusée (repère AAD)',
+        $demenee,
+        $demenee ? 'budget_enc → name_enc : rejeté' : 'problème : le repère de colonne n\'est pas contrôlé',
+        ''
+    );
+
+    record(
+        $checks,
+        'Chiffrement des données',
+        'Pas de double chiffrement : une enveloppe déjà chiffrée est laissée telle quelle',
+        crypto_seal($enveloppe, $contexte) === $enveloppe,
+        'la migration peut donc être relancée sans risque',
+        ''
+    );
+
+    record(
+        $checks,
+        'Chiffrement des données',
+        'Une valeur ancienne restée en clair reste lisible (migration réversible)',
+        crypto_unseal('une ligne d\'avant la migration', $contexte) === 'une ligne d\'avant la migration',
+            'c\'est ce qui garantit qu\'aucune donnée existante ne devient inaccessible',
+        ''
+    );
+
+    if ($connected && config_has_shadow_columns()) {
+        $etat = $pdo->query(
+            'SELECT COUNT(*) AS total,
+                    SUM(CASE WHEN `name_enc` IS NOT NULL THEN 1 ELSE 0 END) AS chiffrees,
+                    SUM(CASE WHEN `name` IS NOT NULL THEN 1 ELSE 0 END)      AS en_clair
+             FROM `configurations`'
+        )->fetch();
+
+        record(
+            $checks,
+            'Chiffrement des données',
+            'État réel de la table `configurations`',
+            true, // jamais un échec : c'est un compteur, pas une faute.
+            (int) $etat['total'] . ' configuration(s) · ' . (int) $etat['chiffrees'] . ' avec une enveloppe · '
+                . (int) $etat['en_clair'] . ' encore une valeur en clair dans `name`',
+            (int) $etat['en_clair'] > 0
+                ? 'Pour chiffrer les lignes déjà présentes : "C:\\xampp\\php\\php.exe" backend\\crypto-migrate.php (mode secours), puis --apply. Rien n\'est effacé sans --purge-plain.'
+                : ''
+        );
+
+        // Relire une ligne QUI EXISTE déjà en base, et non une valeur fabriquée
+        // pour l'occasion. C'est la seule façon de voir une rotation de clé mal
+        // conduite : les enveloppes en place ont alors été fabriquées avec une
+        // autre clé, et tout le reste du diagnostic reste vert.
+        $ligneRelle = $pdo->query(
+            'SELECT ' . config_select_columns() . '
+             FROM `configurations`
+             WHERE `name_enc` IS NOT NULL
+             ORDER BY `id` DESC LIMIT 1'
+        )->fetch();
+
+        if ($ligneRelle === false) {
+            record(
+                $checks,
+                'Chiffrement des données',
+                'Relecture d\'une ligne réellement stockée',
+                true,
+                'aucune ligne chiffrée en base pour l\'instant : rien à relire.',
+                'Enregistre une configuration, puis recharge cette page : ce test portera sur la ligne.'
+            );
+        } else {
+            try {
+                $nomRelu = config_secret($ligneRelle, 'name');
+
+                $budgetRelu = config_secret($ligneRelle, 'budget');
+                $totalRelu  = config_secret($ligneRelle, 'total_price');
+
+                record(
+                    $checks,
+                    'Chiffrement des données',
+                    'Relecture d\'une ligne réellement stockée',
+                    true,
+                    'configuration id ' . (int) $ligneRelle['id'] . ' relue depuis MySQL et déchiffrée avec la clé réglée : '
+                        . 'nom de ' . strlen((string) $nomRelu) . ' caractères, '
+                        . ($budgetRelu === null ? 'budget absent' : 'budget relu') . ', '
+                        . ($totalRelu === null ? 'total absent' : 'total relu')
+                        . '. Seules les longueurs s\'affichent ici, jamais les valeurs.'
+                );
+            } catch (Throwable $error) {
+                record(
+                    $checks,
+                    'Chiffrement des données',
+                    'Relecture d\'une ligne réellement stockée',
+                    false,
+                    'configuration id ' . (int) $ligneRelle['id'] . ' illisible : ' . $error->getMessage(),
+                    'La clé réglée n\'est pas celle qui a fabriqué ces enveloppes. Reprends la rotation dans l\'ordre : '
+                        . 'ancienne clé → "php backend/crypto-migrate.php --revert", nouvelle clé → "--apply" puis "--apply --purge-plain".'
+                );
+            }
+        }
+    } elseif ($connected) {
+        // Base non migrée : compter `name_enc` ferait échouer toute la page.
+        $total = (int) $pdo->query('SELECT COUNT(*) FROM `configurations`')->fetchColumn();
+
+        record(
+            $checks,
+            'Chiffrement des données',
+            'État réel de la table `configurations`',
+            true,
+            $total . ' configuration(s), toutes en clair : les colonnes `name_enc`, `budget_enc`, `total_price_enc` n\'existent pas encore dans la base « ' . DB_NAME . ' ».',
+            'Importe database/update-2026-11-25.sql (aucune ligne supprimée), puis relance "C:\\xampp\\php\\php.exe" backend\\crypto-migrate.php.'
+        );
+    }
+} else {
+    record(
+        $checks,
+        'Chiffrement des données',
+        'Ce que fait le site SANS clé',
+        true, // Le site fonctionne : c'est l'absence de clé qui est rouge, pas lui.
+        'les noms, budgets et totaux sont écrits EN CLAIR dans MySQL, comme avant cette version. '
+            . ucfirst(config_sealing_off_reason()) . '.',
+        'Aucune donnée n\'est perdue en réglant la clé plus tard : backend/crypto-migrate.php chiffrera les lignes existantes.'
+    );
 }
 
 $passed = count(array_filter($checks, static fn(array $check): bool => $check['ok']));

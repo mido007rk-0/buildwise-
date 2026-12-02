@@ -15,6 +15,49 @@
 
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/auth.php';
+require_once __DIR__ . '/crypto.php';
+// La carte des colonnes chiffrées est partagée par le site, le diagnostic et la
+// migration : déclarée une seule fois dans config-secrets.php.
+require_once __DIR__ . '/config-secrets.php';
+
+/**
+ * Une erreur PHP ne doit jamais s'afficher chez un visiteur.
+ *
+ * `php.ini` de XAMPP règle `display_errors=On`, et c'est voulu : chez toi, voir
+ * l'erreur écrit en rouge sur la page fait gagner du temps. Sur un hébergeur, ce
+ * même réglage afficherait des chemins absolus, des morceaux de SQL ou un
+ * `include` raté à quiconque ouvre l'URL. Le compromis est donc pris à
+ * l'exécution, selon l'adresse qui a ouvert la connexion :
+ *   - machine locale : les erreurs restent affichées (ton confort de cours) ;
+ *   - toute autre adresse : plus rien n'est affiché, tout part dans le journal
+ *     PHP (`log_errors`), que le visiteur ne lit pas.
+ *
+ * `handle()` en dessous fait déjà ce travail pour les exceptions qu'il attrape ;
+ * ce réglage couvre ce qu'il ne peut pas attraper : les `warning` et `notice`
+ * émis avant ou autour de lui.
+ *
+ * La ligne `REMOTE_ADDR` est vide en ligne de commande (`php backend/crypto-migrate.php`) :
+ * dans ce cas rien n'est changé, pour que tes erreurs restent lisibles dans le terminal.
+ */
+$ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+
+if ($ip !== '' && !in_array($ip, ['127.0.0.1', '::1', 'localhost'], true)) {
+    ini_set('display_errors', '0');
+    ini_set('log_errors', '1');
+}
+
+/**
+ * PHP annonce sa version exacte dans l'en-tête `X-Powered-By`. `expose_php` est
+ * une directive système : elle ne se règle ni dans `backend/env.php`, ni dans le
+ * `.htaccess` (la règle `Header always unset` n'y change rien, mesuré). Ce que
+ * PHP peut faire, lui, c'est ne pas l'envoyer : la ligne ci-dessous retire
+ * l'en-tête sur toutes les réponses JSON et HTML fabriquées par backend/.
+ *
+ * Elle est placée ici parce que TOUS les fichiers de backend/ includent
+ * helpers.php avant d'écrire quoi que ce soit ; un seul endroit, aucune
+ * opportunité d'oublier le `header_remove()` quelque part.
+ */
+header_remove('X-Powered-By');
 
 /** Les 8 familles de composants autorisées, identiques à l'ENUM SQL. */
 const CATEGORIES = ['cpu', 'gpu', 'board', 'ram', 'storage', 'psu', 'case', 'cooler'];

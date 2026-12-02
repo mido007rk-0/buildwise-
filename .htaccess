@@ -19,12 +19,83 @@ Options -Indexes
 <IfModule mod_rewrite.c>
   RewriteEngine On
 
-  # Les trois dossiers qui ne regardent que toi.
-  RewriteRule ^(backups|_reference|database)(/|$) - [F,L]
+  # Les quatre dossiers qui ne regardent que toi.
+  RewriteRule ^(backups|_reference|database|ancienne-version)(/|$) - [F,L]
+
+  # Le registre des tentatives de connexion ratées (backend/state/) : il ne
+  # contient que des empreintes, mais rien ne justifie qu'un visiteur le lise.
+  RewriteRule ^backend/state(/|$) - [F,L]
 </IfModule>
 
+# ---------------------------------------------------------------------
+# HTTP → HTTPS, mais seulement là où le HTTPS existe vraiment.
+#
+#   %{HTTPS} !=on        : on ne redirige que ce qui arrive en clair ;
+#     HTTP_HOST          : localhost, 127.0.0.1 et une adresse IP sont exclus,
+#                          avec ou sans port (http://localhost:8123, adresse de
+#                          test). Sans cette exclusion, XAMPP renverrait le
+#                          navigateur vers un https:// qui n'existe pas.
+#
+# C'est le drapeau HTTPS du serveur (mod_ssl) qui est testé, jamais une en-tête
+# envoyée par le visiteur : un faux « X-Forwarded-Proto: https » ne déclenche
+# donc aucune redirection. Sur InfinityFree, l'option « Force HTTPS » du
+# panneau fait la même chose ; si ton hébergeur n'a AUCUN certificat, supprime
+# ces quatre lignes, sinon l'adresse https:// restera introuvable.
+# ---------------------------------------------------------------------
+<IfModule mod_rewrite.c>
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1|\d+\.\d+\.\d+\.\d+)(:\d+)?$ [NC]
+  RewriteRule ^(.*)$ https://%{HTTP_HOST}/$1 [R=301,L]
+
+  # Le drapeau « hsts » que l'en-tête Strict-Transport-Security regarde plus
+  # bas : il n'est posé que sur une connexion déjà chiffrée.
+  RewriteCond %{HTTPS} =on
+  RewriteRule ^ - [E=hsts:1]
+</IfModule>
+
+<IfModule mod_headers.c>
+  # Le navigateur ne doit pas deviner un type de fichier à la place de PHP.
+  Header always set X-Content-Type-Options "nosniff"
+  # Le site refuse d'être enfermé dans la fenêtre d'un autre site.
+  Header always set X-Frame-Options "SAMEORIGIN"
+  # On n'offre pas l'adresse complète de tes pages aux sites voisins.
+  Header always set Referrer-Policy "same-origin"
+  # Une fois en HTTPS, le navigateur n'y revient plus en HTTP pendant un an.
+  # env=hsts : posé uniquement sur les réponses chiffrées, parce qu'un
+  # navigateur ignore cet en-tête reçu en HTTP et qu'il serait inutile — voire
+  # nuisible — de l'envoyer depuis http://localhost.
+  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=hsts
+  # Le navigateur ne charge QUE ce que le site contient lui-même, plus les deux
+  # adresses de Google Fonts que styles.css importa déjà. Le design reste donc
+  # identique ; en revanche, une page injectée par un visiteur ne peut plus
+  # appeler un serveur extérieur.
+  #
+  # Deux exceptions écrites ici parce qu'elles sont MESURÉES dans le code :
+  #   - 'unsafe-inline' pour les styles : views.js pose une largeur en
+  #     pourcentage (barre de budget) dans un attribut style. Le CSS ne peut ni
+  #     lire une donnée ni appeler un serveur : ce risque-là est accepté, le
+  #     reste ne l'est pas.
+  #   - fonts.googleapis.com / fonts.gstatic.com : les polices du site.
+  # Aucun script externe n'est autorisé : le site n'en charge aucun.
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self'; connect-src 'self'; form-action 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; frame-src 'none'"
+</IfModule>
+
+# Les cinq fichiers PHP que le backend lit sur le disque, et que personne
+# n'a besoin d'ouvrir depuis une URL. Les bloquer ne change aucun
+# fonctionnement : les includes (`require_once`) passent par le système de
+# fichiers, pas par Apache. Ce que ça protège : si le serveur PHP tombait en
+# panne, ces fichiers seraient servis en texte lisible au lieu d'être exécutés.
+#   crypto.php         : la fabrique des enveloppes AES-256-GCM (sa lecture de
+#                        BUILDWISE_CRYPTO_KEY) — exécuté seul, il n'affiche rien,
+#                        mais sa source reste une carte pour un attaquant.
+#   config-secrets.php : quelles colonnes chiffrer, et dans quel ordre.
+<FilesMatch "^(config|auth|helpers|crypto|config-secrets)\.php$">
+  Require all denied
+</FilesMatch>
+
 # Les fichiers d'export, de journal et de sauvegarde d'éditeur.
-<FilesMatch "\.(sql|log|bak|old|orig|ini|sh)$">
+# `pem|crt|key|csr` : les certificats TLS de MySQL, s'il y en a sur le poste.
+<FilesMatch "\.(sql|log|bak|old|orig|ini|sh|pem|crt|key|csr)$">
   Require all denied
 </FilesMatch>
 

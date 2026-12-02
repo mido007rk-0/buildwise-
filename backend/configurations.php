@@ -18,6 +18,18 @@
  *   backend/configurations.php?id=3     → une configuration avec ses composants
  *   POST backend/configurations.php     → enregistrer la configuration du PC Builder
  *   DELETE backend/configurations.php?id=3 → supprimer une configuration
+ *
+ * CE QUE CE FICHIER CHIFFRE, ET POURQUOI
+ *   Le nom de la configuration, le budget déclaré et le total engagé parlent de
+ *   la personne, pas des pièces : ce sont les trois seules colonnes envoyées
+ *   dans une enveloppe AES-256-GCM (backend/crypto.php) dès qu'une clé est
+ *   réglée. Elles s'écrivent alors dans `name_enc`, `budget_enc`,
+ *   `total_price_enc` et la colonne en clair reste NULL. Sans clé, le site
+ *   écrit en clair comme avant — et backend/check.php l'écrit, au lieu de
+ *   laisser croire à une protection qui n'existe pas.
+ *   Le catalogue (noms des pièces, caractéristiques, prix, FPS) reste en clair :
+ *   MySQL doit pouvoir trier, joindre et comparer ces colonnes, ce qu'un champ
+ *   chiffré ne permet plus.
  */
 
 require_once __DIR__ . '/helpers.php';
@@ -51,7 +63,7 @@ handle(function (): void {
 function list_configurations(): void
 {
     $configurations = db()->query(
-        'SELECT `id`, `name`, `budget`, `usage`, `resolution`, `total_price`, `created_at`
+        'SELECT ' . config_select_columns() . '
          FROM `configurations`
          ORDER BY `created_at` DESC, `id` DESC
          LIMIT 50'
@@ -81,7 +93,7 @@ function list_configurations(): void
 function single_configuration(int $id): void
 {
     $statement = db()->prepare(
-        'SELECT `id`, `name`, `budget`, `usage`, `resolution`, `total_price`, `created_at`
+        'SELECT ' . config_select_columns() . '
          FROM `configurations` WHERE `id` = ?'
     );
     $statement->execute([$id]);
@@ -128,12 +140,13 @@ function create_configuration(): void
     $pdo = db();
     $pdo->beginTransaction();
     try {
+        [$columns, $values] = config_write_row($name, $budget, $usage, $resolution, $total);
+
         $insertConfig = $pdo->prepare(
-            'INSERT INTO `configurations`
-                (`name`, `budget`, `usage`, `resolution`, `total_price`)
-             VALUES (?, ?, ?, ?, ?)'
+            'INSERT INTO `configurations` (' . implode(', ', $columns) . ')
+             VALUES (' . implode(', ', array_fill(0, count($values), '?')) . ')'
         );
-        $insertConfig->execute([$name, $budget, $usage, $resolution, $total]);
+        $insertConfig->execute($values);
         $configurationId = (int) $pdo->lastInsertId();
 
         $insertLink = $pdo->prepare(
@@ -152,7 +165,7 @@ function create_configuration(): void
     }
 
     $read = $pdo->prepare(
-        'SELECT `id`, `name`, `budget`, `usage`, `resolution`, `total_price`, `created_at`
+        'SELECT ' . config_select_columns() . '
          FROM `configurations` WHERE `id` = ?'
     );
     $read->execute([$configurationId]);
@@ -349,16 +362,29 @@ function components_of(array $configurationIds): array
 /** Une configuration prête pour le JavaScript. */
 function format_configuration(array $row, array $components): array
 {
+    $name   = config_secret($row, 'name');
+    $budget = config_secret($row, 'budget');
+    $total  = config_secret($row, 'total_price');
+
     return [
         'id'              => (int) $row['id'],
-        'name'            => $row['name'],
-        'budget'          => $row['budget'] === null ? null : (float) $row['budget'],
+        'name'            => $name,
+        'budget'          => $budget === null ? null : (float) $budget,
         'usage'           => $row['usage'],
         'resolution'      => $row['resolution'],
-        'totalPrice'      => $row['total_price'] === null ? null : (float) $row['total_price'],
+        'totalPrice'      => $total === null ? null : (float) $total,
         // Faux = le total n'a pas pu être calculé entièrement depuis la base.
-        'totalIsComplete' => $row['total_price'] !== null,
+        'totalIsComplete' => $total !== null,
         'createdAt'       => $row['created_at'],
         'components'      => $components,
     ];
 }
+
+/**
+ * config_write_row(), config_secret() et config_seal_money() ne sont pas ici :
+ * ils vivent dans backend/config-secrets.php, que ce fichier reçoit via
+ * helpers.php. Le site, le diagnostic `check.php` et l'outil de migration
+ * `crypto-migrate.php` partagent ainsi la même carte des colonnes chiffrées —
+ * trois lectures différentes du même secret seraient trois façons de se
+ * contredire.
+ */

@@ -160,14 +160,24 @@ CREATE TABLE IF NOT EXISTS `benchmarks` (
 -- ---------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS `configurations` (
   `id`          INT UNSIGNED  NOT NULL AUTO_INCREMENT,
-  `name`        VARCHAR(150)  NOT NULL,
+  -- Trois paires de colonnes : la valeur en clair, et à côté `*_enc` qui
+  -- contient l'enveloppe AES-256-GCM (`v1:base64(nonce|tag|chiffre)`).
+  -- Le site lit `*_enc` quand elle est remplie, sinon il lit la colonne en
+  -- clair. C'est ce qui permet de chiffrer sans detruire : voir
+  -- database/update-2026-11-25.sql et backend/crypto.php.
+  -- Ces trois-la sont les seules donnees qui parlent de la personne : un nom de
+  -- PC, un budget, un total engage. Le catalogue et les prix restent en clair.
+  `name`        VARCHAR(150)  NULL DEFAULT NULL,
+  `name_enc`        VARCHAR(1024) NULL DEFAULT NULL,
   `budget`      DECIMAL(12,2) NULL DEFAULT NULL,
+  `budget_enc`  VARCHAR(255)  NULL DEFAULT NULL,
   -- 'gaming', 'code', 'video', '3d' ou 'office' (liste utilisée du site).
   `usage`       VARCHAR(30)   NULL DEFAULT NULL,
   `resolution`  VARCHAR(20)   NULL DEFAULT NULL,
   -- Total calculé au moment de l'enregistrement, en DZD.
   -- NULL si tous les prix n'étaient pas renseignés.
   `total_price` DECIMAL(12,2) NULL DEFAULT NULL,
+  `total_price_enc` VARCHAR(255) NULL DEFAULT NULL,
   `created_at`  TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `idx_configurations_created` (`created_at`)

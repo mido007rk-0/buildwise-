@@ -57,18 +57,34 @@ function initialBuild() {
   };
 }
 
-/** Relit l'état sauvegardé, en complétant ce qui manque pour rester compatible. */
+/**
+ * Relit l'état sauvegardé, en complétant ce qui manque pour rester compatible.
+ *
+ * La fusion est indispensable : un état écrit par une version antérieure ne
+ * contient que `build`, `saved` et `route`. Rendu tel quel, toutes les valeurs
+ * ajoutées depuis (`settingsPreset`, `resGame`, …) seraient `undefined`, et une
+ * vue qui les lit échouerait en silence — `render()` aurait alors abandonné avant
+ * d'écrire le HTML, laissant la page précédente affichée. Les clés absentes
+ * reprennent donc leur défaut ; les clés présentes gardent ce que tu as choisi.
+ */
 function load() {
+  const defaults = defaultState();
+
   try {
     const stored = JSON.parse(localStorage.getItem(STORE));
     if (stored && stored.build && Array.isArray(stored.saved)) {
       stored.build.priceOrigin = stored.build.priceOrigin || {};
-      return stored;
+      return { ...defaults, ...stored };
     }
   } catch {
     // Un localStorage corrompu ne doit pas empêcher le site de s'ouvrir.
   }
 
+  return defaults;
+}
+
+/** Les valeurs de départ, telles qu'une installation neuve les trouverait. */
+function defaultState() {
   return {
     build: initialBuild(),
     saved: [],

@@ -350,7 +350,11 @@ mention de son contexte.
 Le diagnostic `backend/check.php` contrôle l'installation : version de PHP, extensions, connexion,
 existence des six tables, nombre minimal de lignes, clés étrangères, puis un vrai cycle
 écriture-lecture-modification-suppression exécuté dans une transaction annulée à la fin, donc sans
-laisser de trace en base. Le README d'installation du projet en annonce **31 points** contrôlés.
+laisser de trace en base. Le README d'installation du projet en annonce **35 points** contrôlés,
+dont quatre portent sur la sécurité et se fondent sur ce que le serveur répond réellement :
+l'algorithme TLS effectivement négocié entre PHP et MySQL (`Ssl_cipher`), les options PDO verrouillées
+à la connexion, la présence des règles de protection du `.htaccess` et l'absence d'identifiant dans le
+JavaScript public.
 
 ---
 

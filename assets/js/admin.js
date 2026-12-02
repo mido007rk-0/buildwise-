@@ -539,7 +539,7 @@ function tabBenchmarks() {
       ? ' · mesuré avec ' + esc(b.paired)
       : (b.category === 'cpu' || b.category === 'gpu' ? ' · pièce associée non renseignée' : '')}</span>`,
     `${esc(b.game)}<span class="src">${esc(qualityLabels[b.graphicsSettings] ?? b.graphicsSettings)}${b.source ? ' · ' + esc(b.source) : ''}</span>`,
-    `<b>${b.fps} FPS</b><span class="src">${esc(b.resolution)}</span>`,
+    `<b>${esc(b.fps)} FPS</b><span class="src">${esc(b.resolution)}</span>`,
     esc(b.createdAt),
     actions(
       `<button class="row-edit" type="button" data-edit="benchmark:${b.id}" ${ADMIN.busy ? 'disabled' : ''}>Modifier</button>`,

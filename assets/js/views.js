@@ -104,10 +104,10 @@ function checkBuild(build) {
   const ram = part('ram', build.parts.ram);
   const tests = [];
 
-  if (cpu && board) tests.push({ title: 'Socket CPU / carte mère', state: cpu.socket === board.socket ? 'ok' : 'bad', detail: `CPU ${cpu.socket} · carte mère ${board.socket}. Validation indicative du socket ; BIOS à vérifier.` });
+  if (cpu && board) tests.push({ title: 'Socket CPU / carte mère', state: cpu.socket === board.socket ? 'ok' : 'bad', detail: `CPU ${safe(cpu.socket)} · carte mère ${safe(board.socket)}. Validation indicative du socket ; BIOS à vérifier.` });
   else tests.push({ title: 'Socket CPU / carte mère', state: 'unknown', detail: 'CPU et carte mère à sélectionner.' });
 
-  if (ram && board) tests.push({ title: 'Génération RAM / carte mère', state: ram.ramType === board.ramType ? 'ok' : 'bad', detail: `RAM ${ram.ramType} · carte mère ${board.ramType}. Fréquence, capacité max et QVL non vérifiées.` });
+  if (ram && board) tests.push({ title: 'Génération RAM / carte mère', state: ram.ramType === board.ramType ? 'ok' : 'bad', detail: `RAM ${safe(ram.ramType)} · carte mère ${safe(board.ramType)}. Fréquence, capacité max et QVL non vérifiées.` });
   else tests.push({ title: 'Génération RAM / carte mère', state: 'unknown', detail: 'RAM et carte mère à sélectionner.' });
 
   tests.push({ title: 'Carte graphique / boîtier', state: 'unknown', detail: 'Longueur exacte du GPU et dégagement intérieur du boîtier non renseignés.' });

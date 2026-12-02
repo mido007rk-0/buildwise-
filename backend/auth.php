@@ -23,6 +23,11 @@
  *
  * LE MOT DE PASSE
  *   Il n'est écrit nulle part, pas même ici : voir admin-credentials.php.
+ *
+ * LES TENTATIVES RATÉES
+ *   Cinq échecs = 300 secondes de pause. Le compte à rebours est tenu DEUX fois :
+ *   dans la session (le comportement d'origine) et dans backend/state/, par
+ *   adresse IP. Effacer son cookie ne remet donc plus le compteur à zéro.
  */
 
 require_once __DIR__ . '/config.php';
@@ -36,6 +41,30 @@ const CSRF_KEY     = 'buildwise_csrf';
 const MAX_FAILED   = 5;
 const LOCK_SECONDS = 300;
 
+/** Le poste de contrôle des tentatives ratées, par adresse IP (voir plus bas). */
+function throttle_file(): string
+{
+    return __DIR__ . '/state/login-throttle.json';
+}
+
+/**
+ * Le navigateur arrive-t-il bien par HTTPS ?
+ *
+ * Chez toi, Apache répond `HTTPS = on`. Sur un hébergeur mutualisé, la
+ * decryption TLS s'arrête souvent au répartiteur de charge : c'est alors
+ * l'en-tête `X-Forwarded-Proto` qui dit la vérité, et `$_SERVER['HTTPS']`
+ * reste vide. Les deux sont donc consultés.
+ */
+function request_is_https(): bool
+{
+    $https = $_SERVER['HTTPS'] ?? '';
+    if (is_string($https) && $https !== '' && strtolower($https) !== 'off') {
+        return true;
+    }
+
+    return strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+}
+
 /** Ouvre la session PHP une seule fois, avec des cookies bien réglés. */
 function admin_session(): void
 {
@@ -43,12 +72,18 @@ function admin_session(): void
         return;
     }
 
+    // Un identifiant de session inventé par le visiteur est rejeté : sans ça,
+    // on pourrait faire accepter au serveur un `PHPSESSID` préparé à l'avance.
+    ini_set('session.use_strict_mode', '1');
+    // L'identifiant ne circule jamais dans l'URL.
+    ini_set('session.use_only_cookies', '1');
+
     session_set_cookie_params([
         'lifetime' => 0,          // le cookie meurt quand on ferme le navigateur
         'path'     => '/',
         'httponly' => true,       // le JavaScript des autres ne peut pas le lire
         'samesite' => 'Lax',      // ne part pas sur les sites étrangers
-        'secure'   => !empty($_SERVER['HTTPS']), // en HTTPS sur l'hébergeur
+        'secure'   => request_is_https(), // en HTTPS sur l'hébergeur, comme en local
     ]);
     session_name(ADMIN_COOKIE);
     session_start();
@@ -81,6 +116,141 @@ function is_admin(): bool
 }
 
 /**
+ * Compte les mots de passe ratés PAR ADRESSE IP, pas seulement par cookie.
+ *
+ * Pourquoi : le compteur de session seul se jette avec un simple
+ * « navigation privée ». Un attaquant qui change de cookie à chaque tentative ne
+ * serait donc jamais bloqué. Le registre ne garde que l'empreinte SHA-256 de
+ * l'adresse et deux nombres — jamais un mot de passe, jamais l'IP en clair.
+ *
+ * Best effort : si le dossier n'est pas inscriptible (hébergement restrictif,
+ * `open_basedir`), on retombe silencieusement sur le compteur de session, sans
+ * jamais empêcher le vrai administrateur de se connecter.
+ *
+ * Le fichier vit dans backend/state/, que le .htaccess refuse au navigateur.
+ */
+function throttle_key(): string
+{
+    return hash('sha256', 'buildwise|' . ($_SERVER['REMOTE_ADDR'] ?? 'adresse inconnue'));
+}
+
+/**
+ * Ouvre le registre en verrou exclusif.
+ * @return array{0:resource,1:array}|null null si le registre n'est pas disponible
+ */
+function throttle_open(): ?array
+{
+    $file = throttle_file();
+    $dir  = dirname($file);
+
+    if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+        return null;
+    }
+    if (!is_writable($dir)) {
+        return null;
+    }
+
+    $handle = @fopen($file, 'c+b');
+    if ($handle === false || !flock($handle, LOCK_EX)) {
+        if (is_resource($handle)) {
+            fclose($handle);
+        }
+        return null;
+    }
+
+    rewind($handle);
+    $state = json_decode((string) stream_get_contents($handle), true);
+
+    return [$handle, is_array($state) ? $state : []];
+}
+
+/** Réécrit le registre, relâche le verrou et ferme le fichier. */
+function throttle_write($handle, array $state): void
+{
+    rewind($handle);
+    ftruncate($handle, 0);
+    fwrite($handle, json_encode($state, JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT));
+    fflush($handle);
+    flock($handle, LOCK_UN);
+    fclose($handle);
+}
+
+/**
+ * Oublie les adresses silencieuses depuis un quart d'heure.
+ * Une adresse reste dans le registre tant que son blocage court, ou tant
+ * qu'elle a essayé il y a moins de 15 minutes.
+ */
+function throttle_prune(array $state): array
+{
+    foreach ($state as $stored => $entry) {
+        $until = (int) ($entry['until'] ?? 0);
+        $last  = (int) ($entry['at'] ?? 0);
+
+        if (!is_array($entry) || ($until < time() && $last < time() - 900)) {
+            unset($state[$stored]);
+        }
+    }
+
+    return $state;
+}
+
+/** Cette adresse est-elle en pause ? Retourne les secondes restantes (0 = libre). */
+function throttle_wait(): int
+{
+    $opened = throttle_open();
+    if ($opened === null) {
+        return 0;
+    }
+
+    [$handle, $state] = $opened;
+    $until = (int) ($state[throttle_key()]['until'] ?? 0);
+    fclose($handle);
+
+    return $until > time() ? $until - time() : 0;
+}
+
+/**
+ * Marque un échec pour cette adresse.
+ * @return int les secondes de pause déclenchées par ce raté (0 si aucune)
+ */
+function throttle_fail(): int
+{
+    $opened = throttle_open();
+    if ($opened === null) {
+        return 0;
+    }
+
+    [$handle, $state] = $opened;
+    $key   = throttle_key();
+    $fails = (int) ($state[$key]['fails'] ?? 0) + 1;
+
+    $state[$key] = ['fails' => $fails, 'until' => 0, 'at' => time()];
+    $blocks      = 0;
+
+    if ($fails >= MAX_FAILED) {
+        $state[$key] = ['fails' => 0, 'until' => time() + LOCK_SECONDS, 'at' => time()];
+        $blocks      = LOCK_SECONDS;
+    }
+
+    throttle_write($handle, throttle_prune($state));
+
+    return $blocks;
+}
+
+/** Un mot de passe correct remet le compteur de cette adresse à zéro. */
+function throttle_reset(): void
+{
+    $opened = throttle_open();
+    if ($opened === null) {
+        return;
+    }
+
+    [$handle, $state] = $opened;
+    unset($state[throttle_key()]);
+    throttle_write($handle, throttle_prune($state));
+}
+
+/**
  * Vérifie le mot de passe. Retourne false si c'est faux ou si l'on attend.
  * `$secondsLeft` reçoit le temps de pause restant, pour le message.
  */
@@ -93,6 +263,13 @@ function admin_login(string $password, int &$secondsLeft = 0): bool
 
     if ($blocked > time()) {
         $secondsLeft = $blocked - time();
+        return false;
+    }
+
+    // Deuxième verrou, indépendant du cookie cette fois.
+    $ipWait = throttle_wait();
+    if ($ipWait > $secondsLeft) {
+        $secondsLeft = $ipWait;
         return false;
     }
 
@@ -110,10 +287,16 @@ function admin_login(string $password, int &$secondsLeft = 0): bool
             $secondsLeft = LOCK_SECONDS;
         }
 
+        $ipWait = throttle_fail();
+        if ($ipWait > $secondsLeft) {
+            $secondsLeft = $ipWait;
+        }
+
         return false;
     }
 
     // Réussite : on repart de zéro et on change d'identifiant de session.
+    throttle_reset();
     session_regenerate_id(true);
     $_SESSION[ADMIN_FLAG] = true;
     unset($_SESSION['buildwise_fails'], $_SESSION['buildwise_block_until']);
@@ -131,7 +314,15 @@ function admin_logout(): void
     $_SESSION = [];
 
     if (ini_get('session.use_cookies')) {
-        setcookie(ADMIN_COOKIE, '', time() - 3600, '/');
+        // Le cookie ne s'efface que si l'on redonne les mêmes réglages
+        // (path, httponly, samesite, secure) que ceux posés à l'ouverture.
+        setcookie(ADMIN_COOKIE, '', [
+            'expires'  => time() - 3600,
+            'path'     => '/',
+            'httponly' => true,
+            'samesite' => 'Lax',
+            'secure'   => request_is_https(),
+        ]);
     }
 
     session_destroy();
@@ -160,6 +351,82 @@ function csrf_ok(string $token): bool
 }
 
 /**
+ * Une écriture publique vient-elle bien de CE site ?
+ *
+ * `require_admin_write()` laisse passer quelques méthodes sans mot de passe
+ * (le bouton « Enregistrer mon PC » du visiteur). Ouverte, une écriture l'est
+ * donc aussi à la page d'un autre site, qui ferait soumettre le navigateur à
+ * l'insu de son propriétaire : c'est exactement le Cross-Site Request Forgery.
+ *
+ * Trois preuves, une suffit :
+ *   1. session admin connectée + jeton CSRF valide — le cas de l'admin ;
+ *   2. en-tête `Origin` dont l'adresse complète (nom + port) est celle du site ;
+ *   3. à défaut, `Referer` avec la même comparaison.
+ *
+ * Un navigateur envoie `Origin` sur TOUT écriture — fetch, XHR et formulaire
+ * expédiés depuis une autre page portent l'origine de cette page. La faille
+ * qu'on ferme est donc bien celle du CSRF : une écriture venue d'ailleurs est
+ * refusée sans rien demander au JavaScript.
+ *
+ * Une requête qui n'apporte NI `Origin` NI `Referer` est acceptée, et ce n'est
+ * pas un trou : ce cas n'existe pas dans un navigateur. Il ne peut venir que
+ * d'un client hors navigateur (curl, script, analyseur), qui ne transporte pas
+ * la session d'une victime — or le CSRF a justement besoin du navigateur de la
+ * victime pour qu'elle soit utilisée à son insu. Refuser ces requêtes ne
+ * protège personne et casse l'API ; ce qu'on bloque, c'est un en-tête PRÉSENT
+ * mais étranger — y compris l'origine `null` d'un iframe sandboxé.
+ *
+ * Le port compte : `localhost:8123` n'est pas `localhost`, et une origine
+ * différente est une origine différente, même sur le même nom.
+ */
+function require_same_origin(): void
+{
+    if (is_admin() && csrf_ok((string) ($_SERVER['HTTP_X_BUILDWISE_CSRF'] ?? ''))) {
+        return;
+    }
+
+    $ici  = strtolower((string) ($_SERVER['HTTP_HOST'] ?? ''));
+    $vue  = false;
+    $preuve = false;
+
+    foreach (['HTTP_ORIGIN', 'HTTP_REFERER'] as $entete) {
+        $recu = trim((string) ($_SERVER[$entete] ?? ''));
+
+        if ($recu === '') {
+            continue;
+        }
+
+        $vue = true;
+
+        // `Origin: null` (iframe sandboxé, data:) n'est jamais ce site : refusé.
+        $nom  = strtolower((string) (parse_url($recu, PHP_URL_HOST) ?? ''));
+        $port = parse_url($recu, PHP_URL_PORT);
+
+        if ($nom === '') {
+            continue;
+        }
+
+        $la = $nom . ($port ? ':' . $port : '');
+
+        if ($ici !== '' && $la === $ici) {
+            $preuve = true;
+            break;
+        }
+    }
+
+    if ($preuve || !$vue) {
+        return;
+    }
+
+    send_error(
+        'Cette écriture n\'a pas été envoyée par ce site.',
+        403,
+        'Ouvre la page depuis http://localhost/BuildWise-MySQL/ (ou ton adresse en ligne) et réessaie. '
+        . 'Une demande venue d\'une autre page est refusée, c\'est la protection contre le CSRF.'
+    );
+}
+
+/**
  * Arrête la requête si une écriture arrive sans administrateur connecté.
  *
  * @param string[] $public méthodes qui restent ouvertes au visiteur
@@ -170,7 +437,13 @@ function require_admin_write(array $public = []): void
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
     // Lire n'est jamais protégé : la page d'accueil du cours reste publique.
-    if (in_array($method, ['GET', 'HEAD', 'OPTIONS'], true) || in_array($method, $public, true)) {
+    if (in_array($method, ['GET', 'HEAD', 'OPTIONS'], true)) {
+        return;
+    }
+
+    // Écrire sans mot de passe est possible, mais seulement depuis ce site.
+    if (in_array($method, $public, true)) {
+        require_same_origin();
         return;
     }
 

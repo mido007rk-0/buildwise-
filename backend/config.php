@@ -92,6 +92,37 @@ define('DB_PASSWORD', env('BUILDWISE_DB_PASSWORD', ''));      // mot de passe pa
 // La devise affichée par le site. Change-la ici si tu travailles en EUR ou en TND.
 define('DB_CURRENCY', env('BUILDWISE_CURRENCY', 'DZD'));
 
+// --- Chiffrement TLS de la liaison PHP → MySQL ------------------------------
+/**
+ * Trois modes, et un seul d'entre eux prétend quoi que ce soit :
+ *
+ *   'off'      on ne demande pas TLS du tout ;
+ *   'auto'     (défaut) on demande TLS seulement si un `BUILDWISE_DB_SSL_CA` est
+ *              fourni ; sinon la connexion part en clair, et `db_tls()` le dit ;
+ *   'required' la connexion est refusée si le chiffrement n'est pas réel.
+ *
+ * Ce que le mode ne fait PAS : il n'invente jamais un certificat. Sans fichier
+ * d'autorité (CA), il n'y a ni chiffrement négocié ni vérification possible, et
+ * c'est écrit noir sur blanc dans le rapport `db_tls()`.
+ */
+define('DB_TLS', strtolower(env('BUILDWISE_DB_TLS', 'auto')));
+
+/** Chemin du fichier `.pem` de l'autorité de certification du serveur MySQL. */
+define('DB_SSL_CA', env('BUILDWISE_DB_SSL_CA', ''));
+
+/** Certificat et clé du client : uniquement si l'hébergeur exige du TLS bilatéral. */
+define('DB_SSL_CERT', env('BUILDWISE_DB_SSL_CERT', ''));
+define('DB_SSL_KEY',  env('BUILDWISE_DB_SSL_KEY', ''));
+
+/**
+ * Vérifier l'identité du serveur (nom du certificat + signature par le CA).
+ * `true` est le réglage sûr. `false` ne se justifie que lorsque le serveur
+ * présente un certificat auto-signé : le trafic reste chiffré, mais l'identité
+ * du serveur n'est plus authentifiée — à n'employer qu'en connaissance de cause.
+ */
+define('DB_SSL_VERIFY', env('BUILDWISE_DB_SSL_VERIFY', 'true'));
+// -----------------------------------------------------------------------------
+
 /**
  * Retourne la connexion MySQL, créée une seule fois par requête PHP.
  *
@@ -102,6 +133,10 @@ define('DB_CURRENCY', env('BUILDWISE_CURRENCY', 'DZD'));
  *                           s'enregistrent correctement.
  *  - EMULATE_PREPARES off : le vrai prepare/execute de MySQL est utilisé, ce qui
  *                           protège des injections SQL (consigne du projet).
+ *  - LOCAL_INFILE off     : un fichier SQL malveillant ne peut pas faire lire un
+ *                           fichier du serveur à travers le protocole MySQL.
+ *  - MULTI_STATEMENTS off : une injection ne peut pas empiler une seconde
+ *                           requête derrière la première.
  */
 function db(): PDO
 {
@@ -113,11 +148,219 @@ function db(): PDO
 
     $dsn = 'mysql:host=' . DB_HOST . ';port=' . DB_PORT . ';dbname=' . DB_NAME . ';charset=utf8mb4';
 
-    $pdo = new PDO($dsn, DB_USER, DB_PASSWORD, [
+    $options = [
         PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         PDO::ATTR_EMULATE_PREPARES   => false,
-    ]);
+        PDO::ATTR_PERSISTENT         => false,
+    ];
+
+    // Ces deux constantes n'existent pas partout (elles dépendent de la
+    // bibliothèque MySQL compilée avec PHP) : on les pose seulement si possible.
+    if (defined('PDO::MYSQL_ATTR_LOCAL_INFILE')) {
+        $options[PDO::MYSQL_ATTR_LOCAL_INFILE] = false;
+    }
+    if (defined('PDO::MYSQL_ATTR_MULTI_STATEMENTS')) {
+        $options[PDO::MYSQL_ATTR_MULTI_STATEMENTS] = false;
+    }
+
+    tls_options($options);
+
+    try {
+        $pdo = new PDO($dsn, DB_USER, DB_PASSWORD, $options);
+    } catch (PDOException $error) {
+        // Le message technique (qui peut nommer l'hôte ou l'utilisateur) part
+        // dans le journal PHP, jamais dans la réponse au navigateur.
+        error_log('BuildWise connexion MySQL refusée: ' . $error->getMessage());
+
+        if (DB_TLS === 'required') {
+            throw new PDOException(
+                'La connexion chiffrée (TLS) vers MySQL a été refusée par le serveur '
+                . 'ou le certificat n\'a pas pu être vérifié.'
+            );
+        }
+
+        throw $error;
+    }
+
+    // Mode « required » : on contrôle la promesse au lieu de la supposer.
+    // `Ssl_cipher` vide = ligne en clair, donc ici on coupe court.
+    if (DB_TLS === 'required' && db_tls()['encrypted'] === false) {
+        $pdo = null;
+        throw new PDOException(
+            'BUILDWISE_DB_TLS = required, mais le serveur n\'a pas chiffré la connexion '
+            . '(Ssl_cipher vide). Renseigne BUILDWISE_DB_SSL_CA, ou repasse en auto.'
+        );
+    }
 
     return $pdo;
+}
+
+/**
+ * Ajoute les options TLS au tableau d'options PDO, quand le mode le permet.
+ */
+function tls_options(array &$options): void
+{
+    if (DB_TLS === 'off') {
+        return;
+    }
+
+    $applied = false;
+
+    // mysqlnd (le pilote de PHP sur la plupart des hébergeurs) ne négocie du
+    // TLS que si au moins un fichier lui est indiqué : sans CA, rien n'est
+    // chiffré. C'est pour ça que 'auto' sans CA reste une connexion en clair,
+    // loyalement signalée par db_tls().
+    $files = [
+        'PDO::MYSQL_ATTR_SSL_CA'    => DB_SSL_CA,
+        'PDO::MYSQL_ATTR_SSL_CERT'  => DB_SSL_CERT,
+        'PDO::MYSQL_ATTR_SSL_KEY'   => DB_SSL_KEY,
+    ];
+
+    foreach ($files as $constant => $path) {
+        if ($path === '' || !defined($constant)) {
+            continue;
+        }
+        if (!is_readable($path)) {
+            error_log('BuildWise TLS: fichier indiqué illisible pour ' . $constant . ' (' . $path . ')');
+            continue;
+        }
+        $options[(int) constant($constant)] = $path;
+        $applied = true;
+    }
+
+    // La vérification du certificat ne veut rien dire sans autorité de
+    // certification : on ne la pose donc que si un CA est fourni.
+    if ($applied && DB_SSL_CA !== '' && defined('PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT')) {
+        $options[(int) constant('PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT')] =
+            filter_var(DB_SSL_VERIFY, FILTER_VALIDATE_BOOLEAN);
+    }
+}
+
+/**
+ * Un nom de table ou de colonne, prêt à être collé dans une requête.
+ *
+ * Une requête préparée protège les VALEURS, jamais les NOMS : un identifiant
+ * ne se remplace pas par un `?`. Là où le SQL doit être construit (liste de
+ * tables, liste de colonnes), `db_ident()` est le seul passage autorisé : il
+ * vérifie que le nom a la forme d'un nom de nos fichiers SQL, sinon il REFUSE.
+ *
+ * Ce n'est pas un nettoyage qui rendrait le texte « inoffensif » : c'est un
+ * refus net. Une valeur venue du navigateur, d'un fichier ou d'une base
+ * étrangère ne peut donc jamais atteindre le SQL, même par erreur.
+ *
+ * @throws InvalidArgumentException si le nom n'est pas un simple identifiant.
+ */
+function db_ident(string $name): string
+{
+    // `\z` et non `$` : en PCRE, `$` accepte un saut de ligne final caché,
+    // exactement le genre de caractère qu'un nom forgé peut traîner.
+    if (preg_match('/^[a-z][a-z0-9_]{0,63}\z/', $name) !== 1) {
+        throw new InvalidArgumentException(sprintf(
+            'Nom de table ou de colonne non reconnu (%d caractères) : seuls les noms ' .
+            'de nos fichiers SQL sont acceptés.',
+            strlen($name)
+        ));
+    }
+
+    return '`' . $name . '`';
+}
+
+/**
+ * Un nom de variable serveur MySQL, pour une requête « SHOW ... LIKE ».
+ *
+ * SHOW ne sait PAS prendre de placeholder : mesuré sur MariaDB,
+ * `SHOW SESSION STATUS LIKE ?` répond « error in your SQL syntax ... near '?' ».
+ * Le nom est donc contrôlé AVANT d'entrer dans le texte de la requête, avec les
+ * mêmes bornes et le même refus net que db_ident().
+ *
+ * @throws InvalidArgumentException si ce n'est pas un nom de variable.
+ */
+function db_status_var(string $name): string
+{
+    if (preg_match('/^[A-Za-z][A-Za-z0-9_]{0,63}\z/', $name) !== 1) {
+        throw new InvalidArgumentException(sprintf(
+            'Nom de variable MySQL non reconnu (%d caractères).',
+            strlen($name)
+        ));
+    }
+
+    return $name;
+}
+
+/**
+ * L'état RÉEL de la liaison, constaté sur le serveur après connexion.
+ * Utilisé par backend/check.php : ce que tu lis ici vient de MySQL, pas d'un
+ * commentaire dans le code.
+ *
+ * @return array{mode:string,encrypted:bool,cipher:string,version:string,
+ *               verify:string,ca:string,have_ssl:string,ok:bool,message:string}
+ */
+function db_tls(): array
+{
+    $state = [
+        'mode'     => DB_TLS,
+        'encrypted' => false,
+        'cipher'   => '',
+        'version'  => '',
+        'verify'   => DB_SSL_VERIFY,
+        'ca'       => DB_SSL_CA === '' ? 'non fourni' : DB_SSL_CA,
+        'have_ssl' => 'inconnu',
+        'ok'       => true,
+        'message'  => '',
+    ];
+
+    try {
+        $static = db();
+    } catch (Throwable) {
+        $state['ok'] = false;
+        $state['message'] = 'Connexion indisponible : état du chiffrement inconnu.';
+        return $state;
+    }
+
+    // « SHOW SESSION STATUS LIKE ? » est refusé par MariaDB (mesuré : erreur
+    // 1064 près du « ? »). Le nom entre donc dans le texte de la requête, mais
+    // seulement après db_status_var(), qui ne laisse passer que la forme d'un
+    // nom de variable. Une valeur venue d'ailleurs est refusée avant le SQL.
+    foreach (['Ssl_cipher', 'Ssl_version'] as $variable) {
+        try {
+            $row = $static->query('SHOW SESSION STATUS LIKE \'' . db_status_var($variable) . '\'')
+                ->fetch(PDO::FETCH_ASSOC);
+            $value = (string) ($row['Value'] ?? '');
+            if ($variable === 'Ssl_cipher') {
+                $state['cipher'] = $value;
+            } else {
+                $state['version'] = $value;
+            }
+        } catch (Throwable) {
+            // Une variable absente (pilule MariaDB minimale) ne doit pas
+            // faire tomber toute la page de diagnostic.
+        }
+    }
+
+    $state['encrypted'] = $state['cipher'] !== '';
+
+    try {
+        $row = $static->query("SHOW VARIABLES LIKE 'have_ssl'")->fetch(PDO::FETCH_ASSOC);
+        $state['have_ssl'] = strtoupper((string) ($row['Value'] ?? 'inconnu'));
+    } catch (Throwable) {
+    }
+
+    // « ok » veut dire : la réalité correspond à ce que le réglage annonçait.
+    if ($state['encrypted']) {
+        $state['message'] = 'Chiffré en ' . ($state['version'] !== '' ? $state['version'] : 'TLS')
+            . ' (algorithme ' . $state['cipher'] . ')'
+            . (DB_SSL_CA === '' ? ', identité du serveur non authentifiée' :
+                (filter_var(DB_SSL_VERIFY, FILTER_VALIDATE_BOOLEAN)
+                    ? ', certificat du serveur vérifié'
+                    : ', certificat du serveur NON vérifié'));
+    } elseif (DB_TLS === 'required') {
+        $state['ok'] = false;
+        $state['message'] = 'TLS exigé, mais la connexion est en clair.';
+    } else {
+        $state['message'] = 'Non chiffré (ligne en clair entre PHP et MySQL sur ' . DB_HOST . ':' . DB_PORT . ').'
+            . ($state['have_ssl'] === 'DISABLED' ? ' Le serveur MySQL local n\'a aucun certificat TLS.' : '');
+    }
+
+    return $state;
 }

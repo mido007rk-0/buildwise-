@@ -13,6 +13,14 @@ backend/env.php
 backend/admin-credentials.php
 **/admin-credentials.php
 
+# --- Le registre des tentatives de connexion ratees ------------------
+# backend/state/ ne contient que des empreintes SHA-256 d'adresses IP et des
+# compteurs : rien a publier, et rien a televerser sur l'hébergeur.
+backend/state/
+*.pem
+*.crt
+*.key
+
 # --- Les dossiers de secrets prepares localement --------------------
 CLES/
 deploiement-infinityfree/CLES/
