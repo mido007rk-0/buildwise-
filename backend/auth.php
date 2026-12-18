@@ -137,9 +137,9 @@ function is_admin(): bool
  * serait donc jamais bloqué. Le registre ne garde que l'empreinte SHA-256 de
  * l'adresse et deux nombres — jamais un mot de passe, jamais l'IP en clair.
  *
- * Best effort : si le dossier n'est pas inscriptible (hébergement restrictif,
- * `open_basedir`), on retombe silencieusement sur le compteur de session, sans
- * jamais empêcher le vrai administrateur de se connecter.
+ * Le stockage est nécessaire à la connexion administrateur : si le dossier
+ * n'est pas inscriptible (hébergement restrictif, `open_basedir`), la connexion
+ * est temporairement refusée plutôt que de désactiver le verrou anti-bruteforce.
  *
  * Le fichier vit dans backend/state/, que le .htaccess refuse au navigateur.
  */
