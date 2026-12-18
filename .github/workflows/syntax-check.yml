@@ -59,3 +59,33 @@ jobs:
           for file in "${files[@]}"; do
             node --check "$file"
           done
+
+  wasmer-runtime:
+    name: Runtime PHP Wasmer (PDO MySQL et mbstring)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Installer Wasmer CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl https://get.wasmer.io -sSfL | sh
+          echo "$HOME/.wasmer/bin" >> "$GITHUB_PATH"
+
+      - name: Vérifier les extensions nécessaires à BuildWise
+        shell: bash
+        run: |
+          set -euo pipefail
+          wasmer --version
+          wasmer run php/php@=8.3.400 -- -r '
+            echo "PHP_VERSION=", PHP_VERSION, PHP_EOL;
+            echo "pdo=", extension_loaded("pdo") ? "oui" : "non", PHP_EOL;
+            echo "pdo_mysql=", extension_loaded("pdo_mysql") ? "oui" : "non", PHP_EOL;
+            echo "mbstring=", extension_loaded("mbstring") ? "oui" : "non", PHP_EOL;
+            echo "PDO drivers=", implode(",", PDO::getAvailableDrivers()), PHP_EOL;
+            if (!extension_loaded("pdo_mysql") ||
+                !in_array("mysql", PDO::getAvailableDrivers(), true) ||
+                !extension_loaded("mbstring")) {
+              fwrite(STDERR, "Le runtime PHP Wasmer ne fournit pas toutes les extensions requises par BuildWise.\\n");
+              exit(1);
+            }
+          '
