@@ -131,6 +131,9 @@ if ($connected) {
     );
 }
 
+// Les compteurs sont réutilisés plus bas : aucun second balayage des mêmes tables.
+$tableCounts = [];
+
 // ---------------------------------------------------------------------------
 // 3. Les tables attendues
 // ---------------------------------------------------------------------------
@@ -250,12 +253,8 @@ record(
 );
 
 if ($connected) {
-    $countQueries = [];
-    foreach (array_keys(EXPECTED_TABLES) as $table) {
-        $countQueries[] = 'SELECT ' . $pdo->quote($table) . ' AS table_name, COUNT(*) AS row_count FROM ' . db_ident($table);
-    }
-    $compteParNom = $pdo->query(implode(' UNION ALL ', $countQueries))->fetchAll(PDO::FETCH_KEY_PAIR);
-    $compteParNom = array_map('intval', $compteParNom);
+    // Réutilise les résultats du contrôle des tables (une seule requête au total).
+    $compteParNom = array_map('intval', $tableCounts);
 
     record(
         $checks,
