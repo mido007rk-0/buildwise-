@@ -133,7 +133,30 @@
 <footer>BuildWise © 2026 · Prototype étudiant · Les conseils ne remplacent pas les vérifications de compatibilité et de prix.</footer>
 
 <script>
-function showResult(id,html){const el=document.getElementById(id);el.innerHTML=html;el.classList.remove('hidden');}
+function showResult(id,html){
+ const el=document.getElementById(id);
+ if(!el)return;
+ const parsed=new DOMParser().parseFromString(String(html),'text/html');
+ const allowed=new Set(['H3','DIV','P','SPAN','B','UL','OL','LI']);
+ function safeNode(node){
+  if(node.nodeType===Node.TEXT_NODE)return document.createTextNode(node.textContent||'');
+  if(node.nodeType!==Node.ELEMENT_NODE)return document.createDocumentFragment();
+  if(!allowed.has(node.tagName)){
+   const fragment=document.createDocumentFragment();
+   node.childNodes.forEach(child=>fragment.appendChild(safeNode(child)));
+   return fragment;
+  }
+  const clean=document.createElement(node.tagName.toLowerCase());
+  const className=node.getAttribute('class');
+  if(className&&/^[a-zA-Z0-9 _-]{1,80}$/.test(className))clean.className=className;
+  node.childNodes.forEach(child=>clean.appendChild(safeNode(child)));
+  return clean;
+ }
+ const fragment=document.createDocumentFragment();
+ parsed.body.childNodes.forEach(node=>fragment.appendChild(safeNode(node)));
+ el.replaceChildren(fragment);
+ el.classList.remove('hidden');
+}
 function formatDA(n){return Number(n).toLocaleString('fr-FR')+' DA';}
 function buildPC(){
  const budget=Number(document.getElementById('budget').value), usage=document.getElementById('usage').value, res=document.getElementById('resolution').value, priority=document.getElementById('priority').value;
