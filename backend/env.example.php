@@ -2,12 +2,14 @@
 /**
  * env.example.php — Le modèle des identifiants en ligne.
  *
- * À FAIRE UNE SEULE FOIS, APRÈS AVOIR TÉLÉVERSÉ LES FICHIERS SUR L'HÉBERGEUR :
- *   1. Copie ce fichier et nomme la copie  env.php  (dans le même dossier).
- *   2. Ouvre le panneau de l'hébergeur, rubrique « MySQL Databases ».
- *   3. Recopie les 5 valeurs qu'il affiche : serveur, base, utilisateur,
- *      mot de passe. Le port reste 3306.
- *   4. Enregistre. Ne renvoie jamais env.php par message, capture ou ZIP.
+ * HÉBERGEMENT CLASSIQUE : copie ce fichier sous le nom env.php et renseigne
+ * les identifiants MySQL ci-dessous, sans jamais partager cette copie.
+ *
+ * WASMER EDGE : ne crée pas env.php pour les identifiants MySQL. Wasmer injecte
+ * DB_HOST, DB_PORT, DB_NAME, DB_USERNAME et DB_PASSWORD au démarrage ; config.php
+ * les lit automatiquement. Les constantes BUILDWISE_* définies ici restent
+ * prioritaires si tu as volontairement besoin de remplacer une valeur.
+ * Ne mets aucun mot de passe dans GitHub.
  *
  * Ce fichier n'est PAS chargé par le site : c'est backend/env.php qui l'est.
  * Apache refuse les deux (voir le .htaccess de la racine), donc un visiteur
