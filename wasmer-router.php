@@ -9,10 +9,27 @@
 
 declare(strict_types=1);
 
-$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
-$path = is_string($path) ? rawurldecode($path) : '/';
-$path = str_replace('\\', '/', $path);
-$path = '/' . ltrim($path, '/');
+$rawPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
+$decodedPath = is_string($rawPath) ? rawurldecode($rawPath) : '/';
+$decodedPath = str_replace('\\\\', '/', $decodedPath);
+
+// Canonicalise les segments avant toute règle d'accès : /a/../backend/x.php
+// doit être traité comme /backend/x.php, jamais comme un chemin distinct.
+$segments = [];
+foreach (explode('/', $decodedPath) as $segment) {
+    if ($segment === '' || $segment === '.') {
+        continue;
+    }
+    if ($segment === '..') {
+        array_pop($segments);
+        continue;
+    }
+    $segments[] = $segment;
+}
+$path = '/' . implode('/', $segments);
+if (str_ends_with($decodedPath, '/')) {
+    $path .= '/';
+}
 
 // Wasmer force HTTPS au niveau Edge (app.yaml).
 header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
@@ -38,6 +55,23 @@ foreach ($blockedPrefixes as $prefix) {
     }
 }
 
+// Seules les routes PHP prévues pour le navigateur sont exécutables par URL.
+// Les fichiers de configuration, d'authentification et les futurs scripts
+// internes restent inaccessibles même si un nouveau fichier est ajouté.
+$publicBackendEndpoints = [
+    '/backend/components.php',
+    '/backend/prices.php',
+    '/backend/compatibility.php',
+    '/backend/configurations.php',
+    '/backend/login.php',
+];
+
+if (str_starts_with($path, '/backend/') && preg_match('~\\.php$~i', $path) === 1
+    && !in_array($path, $publicBackendEndpoints, true)) {
+    http_response_code(404);
+    exit;
+}
+
 // Fichiers internes qui ne doivent jamais être accessibles par URL.
 $blockedPaths = [
     '/wasmer-router.php',
@@ -61,8 +95,8 @@ if (in_array($path, $blockedPaths, true)) {
 }
 
 // Bloque les fichiers cachés et les exports/clefs, y compris les nouveaux.
-if (preg_match('~(?:^|/)\.[^/]+~', $path) === 1
-    || preg_match('~\.(?:sql|log|bak|old|orig|ini|sh|pem|crt|key|csr)(?:$|/)~i', $path) === 1) {
+if (preg_match('~(?:^|/)\\.[^/]+~', $path) === 1
+    || preg_match('~\\.(?:sql|log|bak|old|orig|ini|sh|pem|crt|key|csr)(?:$|/)~i', $path) === 1) {
     http_response_code(404);
     exit;
 }
