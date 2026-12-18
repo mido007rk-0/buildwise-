@@ -28,6 +28,9 @@ handle(function (): void {
 
     require_method('POST');
 
+    // Protège aussi la connexion et la déconnexion contre les requêtes cross-site.
+    require_same_origin();
+
     $body   = request_body();
     $action = $body['action'] ?? '';
 

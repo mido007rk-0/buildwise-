@@ -82,11 +82,13 @@ if (is_readable(__DIR__ . '/env.php')) {
 date_default_timezone_set(env('BUILDWISE_TIMEZONE', 'Africa/Algiers'));
 
 // --- Ajuste ces 5 lignes selon ton installation -----------------------------
-define('DB_HOST',     env('BUILDWISE_DB_HOST', '127.0.0.1')); // XAMPP : 127.0.0.1
-define('DB_PORT',     env('BUILDWISE_DB_PORT', '3306'));      // port MySQL par défaut
-define('DB_NAME',     env('BUILDWISE_DB_NAME', 'buildwise')); // nom de la base du projet
-define('DB_USER',     env('BUILDWISE_DB_USER', 'root'));      // utilisateur par défaut XAMPP
-define('DB_PASSWORD', env('BUILDWISE_DB_PASSWORD', ''));      // mot de passe par défaut XAMPP : vide
+// Wasmer Edge fournit DB_HOST, DB_PORT, DB_NAME, DB_USERNAME et DB_PASSWORD.
+// Les constantes BUILDWISE_* de backend/env.php restent prioritaires.
+define('DB_HOST',     env('BUILDWISE_DB_HOST', (string) (getenv('DB_HOST') ?: '127.0.0.1')));
+define('DB_PORT',     env('BUILDWISE_DB_PORT', (string) (getenv('DB_PORT') ?: '3306')));
+define('DB_NAME',     env('BUILDWISE_DB_NAME', (string) (getenv('DB_NAME') ?: 'buildwise')));
+define('DB_USER',     env('BUILDWISE_DB_USER', (string) (getenv('DB_USERNAME') ?: 'root')));
+define('DB_PASSWORD', env('BUILDWISE_DB_PASSWORD', (string) (getenv('DB_PASSWORD') ?: '')));
 // ---------------------------------------------------------------------------
 
 // La devise affichée par le site. Change-la ici si tu travailles en EUR ou en TND.

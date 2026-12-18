@@ -168,14 +168,24 @@ function query_int(string $key): ?int
  */
 function request_body(): array
 {
-    $raw = file_get_contents('php://input');
+    // Limite la mémoire consommée par une requête publique malformée ou géante.
+    // On lit un octet de plus que la limite pour détecter le dépassement.
+    $maxBytes = 65536;
+    $raw = file_get_contents('php://input', false, null, 0, $maxBytes + 1);
+
     if ($raw === false || trim($raw) === '') {
         return [];
     }
-    $decoded = json_decode($raw, true);
-    if (!is_array($decoded)) {
+
+    if (strlen($raw) > $maxBytes) {
+        send_error('La requête est trop volumineuse.', 413, 'Limite autorisée : 64 Ko.');
+    }
+
+    $decoded = json_decode($raw, true, 64);
+    if (!is_array($decoded) || json_last_error() !== JSON_ERROR_NONE) {
         send_error('Le corps de la requête n\'est pas du JSON valide.', 400, 'Utilise Content-Type: application/json avec fetch().');
     }
+
     return $decoded;
 }
 

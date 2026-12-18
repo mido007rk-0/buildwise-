@@ -183,10 +183,15 @@ function throttle_write($handle, array $state): void
 function throttle_prune(array $state): array
 {
     foreach ($state as $stored => $entry) {
+        if (!is_array($entry)) {
+            unset($state[$stored]);
+            continue;
+        }
+
         $until = (int) ($entry['until'] ?? 0);
         $last  = (int) ($entry['at'] ?? 0);
 
-        if (!is_array($entry) || ($until < time() && $last < time() - 900)) {
+        if ($until < time() && $last < time() - 900) {
             unset($state[$stored]);
         }
     }
@@ -203,7 +208,10 @@ function throttle_wait(): int
     }
 
     [$handle, $state] = $opened;
-    $until = (int) ($state[throttle_key()]['until'] ?? 0);
+    $state = throttle_prune($state);
+    $entry = $state[throttle_key()] ?? [];
+    $until = is_array($entry) ? (int) ($entry['until'] ?? 0) : 0;
+    flock($handle, LOCK_UN);
     fclose($handle);
 
     return $until > time() ? $until - time() : 0;
@@ -221,8 +229,10 @@ function throttle_fail(): int
     }
 
     [$handle, $state] = $opened;
+    $state = throttle_prune($state);
     $key   = throttle_key();
-    $fails = (int) ($state[$key]['fails'] ?? 0) + 1;
+    $entry = $state[$key] ?? [];
+    $fails = (is_array($entry) ? (int) ($entry['fails'] ?? 0) : 0) + 1;
 
     $state[$key] = ['fails' => $fails, 'until' => 0, 'at' => time()];
     $blocks      = 0;
@@ -246,8 +256,9 @@ function throttle_reset(): void
     }
 
     [$handle, $state] = $opened;
+    $state = throttle_prune($state);
     unset($state[throttle_key()]);
-    throttle_write($handle, throttle_prune($state));
+    throttle_write($handle, $state);
 }
 
 /**
@@ -368,13 +379,10 @@ function csrf_ok(string $token): bool
  * qu'on ferme est donc bien celle du CSRF : une écriture venue d'ailleurs est
  * refusée sans rien demander au JavaScript.
  *
- * Une requête qui n'apporte NI `Origin` NI `Referer` est acceptée, et ce n'est
- * pas un trou : ce cas n'existe pas dans un navigateur. Il ne peut venir que
- * d'un client hors navigateur (curl, script, analyseur), qui ne transporte pas
- * la session d'une victime — or le CSRF a justement besoin du navigateur de la
- * victime pour qu'elle soit utilisée à son insu. Refuser ces requêtes ne
- * protège personne et casse l'API ; ce qu'on bloque, c'est un en-tête PRÉSENT
- * mais étranger — y compris l'origine `null` d'un iframe sandboxé.
+ * Une requête qui n'apporte NI `Origin` NI `Referer` est refusée (fail closed).
+ * Les écritures publiques du site passent par fetch() depuis la page BuildWise :
+ * les navigateurs modernes fournissent l'origine pour une requête POST. Un
+ * client automatisé sans origine ne bénéficie donc pas d'une exception implicite.
  *
  * Le port compte : `localhost:8123` n'est pas `localhost`, et une origine
  * différente est une origine différente, même sur le même nom.
@@ -414,15 +422,14 @@ function require_same_origin(): void
         }
     }
 
-    if ($preuve || !$vue) {
+    if ($preuve) {
         return;
     }
 
     send_error(
-        'Cette écriture n\'a pas été envoyée par ce site.',
+        'Origine absente ou étrangère : écriture refusée.',
         403,
-        'Ouvre la page depuis http://localhost/BuildWise-MySQL/ (ou ton adresse en ligne) et réessaie. '
-        . 'Une demande venue d\'une autre page est refusée, c\'est la protection contre le CSRF.'
+        'Recharge BuildWise et réessaie depuis son adresse officielle. Les écritures sans preuve d’origine sont bloquées pour éviter les requêtes CSRF.'
     );
 }
 
