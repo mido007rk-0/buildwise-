@@ -66,7 +66,7 @@ $publicBackendEndpoints = [
     '/backend/login.php',
 ];
 
-if (str_starts_with($path, '/backend/') && preg_match('~\\.php$~i', $path) === 1
+if (str_starts_with($path, '/backend/') && preg_match('~\\.php(?:/|$)~i', $path) === 1
     && !in_array($path, $publicBackendEndpoints, true)) {
     http_response_code(404);
     exit;
