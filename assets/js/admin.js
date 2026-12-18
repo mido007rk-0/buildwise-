@@ -141,7 +141,16 @@ function safeAdminFragment(markup) {
       const name = attr.name.toLowerCase();
       if (name.startsWith('on') || name === 'style') continue;
       if (!allowedAttrs.has(name) && !name.startsWith('data-')) continue;
-      if (name === 'href' && !/^(https?:\\/\\/|\\/|\\.\\/|\\.\\.\\/|#)/i.test(attr.value.trim())) continue;
+      if (name === 'href') {
+        const value = attr.value.trim();
+        const isRelative = /^(\/|\.\/|\.\.\/|#)/.test(value);
+        let isHttp = false;
+        try {
+          const parsedUrl = new URL(value, document.baseURI);
+          isHttp = parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:';
+        } catch (_) {}
+        if (!isRelative && !isHttp) continue;
+      }
       clean.setAttribute(name, attr.value);
     }
     if (tag === 'A' && clean.getAttribute('target') === '_blank') {
