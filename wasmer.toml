@@ -2,7 +2,7 @@
 entrypoint = "run"
 
 [dependencies]
-"php/php" = "=8.3.4"
+"php/php" = "=8.3.404-beta.4"
 
 [fs]
 "/app" = "."
