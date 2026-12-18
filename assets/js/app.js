@@ -256,7 +256,7 @@ function render() {
     compat: compatibility, resolution, settings,
   };
 
-  document.getElementById('app').innerHTML = `
+  const markup = `
 <div class="shell">
   <aside class="sidebar">
     <button class="logo" data-route="home"><span class="logo-mark">B<span>W</span></span><span>Build<span>Wise</span><small>2.0</small></span></button>
@@ -280,6 +280,61 @@ function render() {
   </main>
 </div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>`;
+
+  const parsed = new DOMParser().parseFromString(markup, 'text/html');
+  const fragment = document.createDocumentFragment();
+  const allowedTags = new Set([
+    'A', 'ASIDE', 'B', 'BR', 'BUTTON', 'DIV', 'EM', 'FOOTER', 'H1', 'H2',
+    'H3', 'INPUT', 'LABEL', 'LI', 'MAIN', 'NAV', 'OL', 'OPTION', 'P',
+    'SECTION', 'SELECT', 'SMALL', 'SPAN', 'STRONG', 'UL',
+  ]);
+  const blockedTags = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'SVG', 'MATH', 'TEMPLATE']);
+  const allowedAttributes = new Set([
+    'class', 'id', 'role', 'title', 'href', 'target', 'rel', 'type', 'value',
+    'placeholder', 'min', 'max', 'step', 'name', 'for', 'selected', 'disabled',
+    'colspan', 'rowspan', 'scope', 'aria-label', 'aria-live',
+  ]);
+
+  function cleanNode(node) {
+    if (node.nodeType === Node.TEXT_NODE) return document.createTextNode(node.nodeValue || '');
+    if (node.nodeType !== Node.ELEMENT_NODE) return null;
+
+    const tag = node.tagName;
+    if (blockedTags.has(tag)) return null;
+
+    const children = document.createDocumentFragment();
+    for (const child of node.childNodes) {
+      const cleaned = cleanNode(child);
+      if (cleaned) children.append(cleaned);
+    }
+
+    if (!allowedTags.has(tag)) return children;
+
+    const clean = document.createElement(tag.toLowerCase());
+    for (const attribute of node.attributes) {
+      const name = attribute.name.toLowerCase();
+      const value = attribute.value;
+      if (name.startsWith('data-') || allowedAttributes.has(name)) {
+        if (name === 'href') {
+          const url = value.trim();
+          if (!/^(https?:|mailto:|\/|#|\.\/|\.\.\/)/i.test(url)) continue;
+        }
+        if (name === 'target' && value !== '_blank' && value !== '_self') continue;
+        clean.setAttribute(name, value);
+      } else if (name === 'style' && /^width:\\s*(?:100|[0-9]{1,2})(?:\\.[0-9]+)?%\\s*;?$/i.test(value.trim())) {
+        clean.setAttribute('style', value.trim());
+      }
+    }
+    clean.append(children);
+    return clean;
+  }
+
+  for (const child of parsed.body.childNodes) {
+    const cleaned = cleanNode(child);
+    if (cleaned) fragment.append(cleaned);
+  }
+
+  document.getElementById('app').replaceChildren(fragment);
 }
 
 function navigate(route) {
