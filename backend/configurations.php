@@ -14,8 +14,8 @@
  * continuent d'exister dans le navigateur (localStorage), comme avant.
  *
  * Utilisations :
- *   backend/configurations.php          → les 50 dernières configurations
- *   backend/configurations.php?id=3     → une configuration avec ses composants
+ *   backend/configurations.php          → les 50 dernières configurations (lecture publique)
+ *   backend/configurations.php?id=3     → une configuration avec ses composants (lecture publique)
  *   POST backend/configurations.php     → enregistrer la configuration du PC Builder
  *   DELETE backend/configurations.php?id=3 → supprimer une configuration
  *
@@ -245,6 +245,9 @@ function resolve_parts($parts): array
 
     $bySlug = [];
     if ($slugs !== []) {
+        // Liste de marqueurs générée côté serveur (uniquement des « ? »).
+        // Les valeurs venant du visiteur restent toutes transmises à execute().
+        // La concaténation de ces marqueurs n'est pas une concaténation de données.
         $placeholders = implode(', ', array_fill(0, count($slugs), '?'));
         $statement    = db()->prepare("SELECT `id`, `slug` FROM `components` WHERE `slug` IN ($placeholders)");
         $statement->execute($slugs);
@@ -255,6 +258,8 @@ function resolve_parts($parts): array
 
     $byId = [];
     if ($ids !== []) {
+        // Même principe : seuls des marqueurs SQL fixes sont assemblés ici ;
+        // les identifiants sont liés séparément dans execute().
         $placeholders = implode(', ', array_fill(0, count($ids), '?'));
         $statement    = db()->prepare("SELECT `id` FROM `components` WHERE `id` IN ($placeholders)");
         $statement->execute($ids);
