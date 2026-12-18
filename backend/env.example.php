@@ -24,11 +24,11 @@
  */
 
 // --- Renseigne ces 5 lignes avec les valeurs de ton hébergeur ---------------
-define('BUILDWISE_DB_HOST',     'sql000.epizy.com');          // « MySQL Host » du panneau
+define('BUILDWISE_DB_HOST',     '<HOTE_MYSQL>');          // « MySQL Host » du panneau
 define('BUILDWISE_DB_PORT',     '3306');                      // presque toujours 3306
-define('BUILDWISE_DB_NAME',     'epiz_00000000_buildwise');    // nom complet de la base
-define('BUILDWISE_DB_USER',     'epiz_00000000');              // utilisateur de la base
-define('BUILDWISE_DB_PASSWORD', 'remplace-moi');               // mot de passe choisi ici
+define('BUILDWISE_DB_NAME',     '<NOM_DE_LA_BASE>');    // nom complet de la base
+define('BUILDWISE_DB_USER',     '<UTILISATEUR>');              // utilisateur de la base
+define('BUILDWISE_DB_PASSWORD', '<MOT_DE_PASSE>');               // mot de passe choisi ici
 // ----------------------------------------------------------------------------
 
 // Deux réglages que tu peux laisser tels quels.
