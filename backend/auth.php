@@ -183,10 +183,15 @@ function throttle_write($handle, array $state): void
 function throttle_prune(array $state): array
 {
     foreach ($state as $stored => $entry) {
+        if (!is_array($entry)) {
+            unset($state[$stored]);
+            continue;
+        }
+
         $until = (int) ($entry['until'] ?? 0);
         $last  = (int) ($entry['at'] ?? 0);
 
-        if (!is_array($entry) || ($until < time() && $last < time() - 900)) {
+        if ($until < time() && $last < time() - 900) {
             unset($state[$stored]);
         }
     }
