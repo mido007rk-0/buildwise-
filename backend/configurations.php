@@ -256,44 +256,20 @@ function resolve_parts($parts): array
         return [];
     }
 
-    // Résout toutes les références en deux requêtes préparées au maximum.
-    // Les valeurs restent des paramètres : seuls les marqueurs IN sont construits.
-    $wantedIds = [];
-    $wantedSlugs = [];
-    foreach ($wanted as $entry) {
-        if ($entry['isId']) {
-            $wantedIds[] = (int) $entry['ref'];
-        } else {
-            $wantedSlugs[] = $entry['ref'];
-        }
-    }
+    // Le catalogue BuildWise est volontairement petit. On le lit avec une
+    // requête SQL entièrement statique, puis on résout les références en PHP.
+    // Ainsi, aucune donnée (même une liste de marqueurs IN) n'est concaténée
+    // dans le SQL : l'analyseur ne peut pas confondre SQL dynamique et requête sûre.
+    $catalogue = db()->query(
+        'SELECT `id`, `slug` FROM `components`'
+    )->fetchAll();
 
-    $wantedIds = array_values(array_unique($wantedIds));
-    $wantedSlugs = array_values(array_unique($wantedSlugs));
     $bySlug = [];
     $byId = [];
-
-    if ($wantedIds !== []) {
-        $idPlaceholders = implode(', ', array_fill(0, count($wantedIds), '?'));
-        $findIds = db()->prepare(
-            "SELECT `id` FROM `components` WHERE `id` IN ($idPlaceholders)"
-        );
-        $findIds->execute($wantedIds);
-        foreach ($findIds->fetchAll(PDO::FETCH_COLUMN) as $foundId) {
-            $foundId = (int) $foundId;
-            $byId[$foundId] = $foundId;
-        }
-    }
-
-    if ($wantedSlugs !== []) {
-        $slugPlaceholders = implode(', ', array_fill(0, count($wantedSlugs), '?'));
-        $findSlugs = db()->prepare(
-            "SELECT `id`, `slug` FROM `components` WHERE `slug` IN ($slugPlaceholders)"
-        );
-        $findSlugs->execute($wantedSlugs);
-        foreach ($findSlugs->fetchAll() as $row) {
-            $bySlug[(string) $row['slug']] = (int) $row['id'];
-        }
+    foreach ($catalogue as $row) {
+        $componentId = (int) $row['id'];
+        $byId[$componentId] = $componentId;
+        $bySlug[(string) $row['slug']] = $componentId;
     }
 
     $result = [];
