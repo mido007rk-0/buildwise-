@@ -320,24 +320,16 @@ function db_tls(): array
         return $state;
     }
 
-    // « SHOW SESSION STATUS LIKE ? » est refusé par MariaDB (mesuré : erreur
-    // 1064 près du « ? »). Le nom entre donc dans le texte de la requête, mais
-    // seulement après db_status_var(), qui ne laisse passer que la forme d'un
-    // nom de variable. Une valeur venue d'ailleurs est refusée avant le SQL.
-    foreach (['Ssl_cipher', 'Ssl_version'] as $variable) {
-        try {
-            $row = $static->query('SHOW SESSION STATUS LIKE \'' . db_status_var($variable) . '\'')
-                ->fetch(PDO::FETCH_ASSOC);
-            $value = (string) ($row['Value'] ?? '');
-            if ($variable === 'Ssl_cipher') {
-                $state['cipher'] = $value;
-            } else {
-                $state['version'] = $value;
-            }
-        } catch (Throwable) {
-            // Une variable absente (pilule MariaDB minimale) ne doit pas
-            // faire tomber toute la page de diagnostic.
-        }
+    // Lecture groupée des deux indicateurs TLS dans un seul aller-retour.
+    // Les noms sont fixes et ne proviennent jamais d'une entrée utilisateur.
+    try {
+        $rows = $static->query(
+            "SHOW SESSION STATUS WHERE Variable_name IN ('Ssl_cipher', 'Ssl_version')"
+        )->fetchAll(PDO::FETCH_KEY_PAIR);
+        $state['cipher'] = (string) ($rows['Ssl_cipher'] ?? '');
+        $state['version'] = (string) ($rows['Ssl_version'] ?? '');
+    } catch (Throwable) {
+        // Un serveur MariaDB minimal peut ne pas exposer ces indicateurs.
     }
 
     $state['encrypted'] = $state['cipher'] !== '';
