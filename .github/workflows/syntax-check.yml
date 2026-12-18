@@ -1,0 +1,56 @@
+name: Vérifications statiques
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, audit/fix-xss-sql-secrets]
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    name: PHP 8.2 et JavaScript
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Installer PHP 8.2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql
+          coverage: none
+
+      - name: Vérifier la syntaxe de tous les fichiers PHP
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' files < <(find . -type f -name '*.php' -not -path './.git/*' -print0)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "Aucun fichier PHP trouvé."
+            exit 1
+          fi
+          for file in "${files[@]}"; do
+            php -l "$file"
+          done
+
+      - name: Installer Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Vérifier la syntaxe de tous les fichiers JavaScript
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' files < <(find . -type f -name '*.js' -not -path './.git/*' -print0)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "Aucun fichier JavaScript trouvé."
+            exit 1
+          fi
+          for file in "${files[@]}"; do
+            node --check "$file"
+          done
