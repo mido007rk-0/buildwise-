@@ -22,9 +22,13 @@ Options -Indexes
   # Les quatre dossiers qui ne regardent que toi.
   RewriteRule ^(backups|_reference|database|ancienne-version)(/|$) - [F,L]
 
-  # Le registre des tentatives de connexion ratées (backend/state/) : il ne
-  # contient que des empreintes, mais rien ne justifie qu'un visiteur le lise.
+  # Le registre des tentatives de connexion ratées : jamais public.
   RewriteRule ^backend/state(/|$) - [F,L]
+
+  # Outils réservés au poste administrateur ou à la ligne de commande.
+  # Ils ne font pas partie du site public et ne doivent jamais être servis
+  # directement, même si leurs contrôles PHP restent présents.
+  RewriteRule ^backend/(new-key|new-password|check|crypto-migrate)\.php$ - [F,L]
 </IfModule>
 
 # ---------------------------------------------------------------------
