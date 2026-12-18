@@ -101,5 +101,24 @@ if (preg_match('~(?:^|/)\\.[^/]+~', $path) === 1
     exit;
 }
 
-// Le serveur PHP intégré sert lui-même les fichiers existants.
+// Pour les ressources statiques, le routeur les sert lui-même afin que les
+// en-têtes posés plus haut soient conservés (le serveur intégré peut les perdre
+// lorsqu'on lui retourne simplement "false" pour un fichier statique).
+$root = realpath(__DIR__);
+$relative = ltrim($path, '/');
+$target = $relative === '' ? 'index.html' : $relative;
+$file = realpath(__DIR__ . DIRECTORY_SEPARATOR . $target);
+
+if ($file !== false && $root !== false
+    && str_starts_with($file, $root . DIRECTORY_SEPARATOR)
+    && is_file($file)
+    && strtolower(pathinfo($file, PATHINFO_EXTENSION)) !== 'php') {
+    $mime = function_exists('mime_content_type') ? mime_content_type($file) : false;
+    header('Content-Type: ' . ($mime ?: 'application/octet-stream'));
+    header('Content-Length: ' . (string) filesize($file));
+    readfile($file);
+    exit;
+}
+
+// Les scripts PHP publics restent exécutés par le serveur PHP intégré.
 return false;
