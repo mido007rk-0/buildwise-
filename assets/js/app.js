@@ -321,7 +321,7 @@ function render() {
         }
         if (name === 'target' && value !== '_blank' && value !== '_self') continue;
         clean.setAttribute(name, value);
-      } else if (name === 'style' && /^width:\\s*(?:100|[0-9]{1,2})(?:\\.[0-9]+)?%\\s*;?$/i.test(value.trim())) {
+      } else if (name === 'style' && /^width:\s*(?:100|[0-9]{1,2})(?:\.[0-9]+)?%\s*;?$/i.test(value.trim())) {
         clean.setAttribute('style', value.trim());
       }
     }
