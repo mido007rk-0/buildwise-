@@ -22,11 +22,10 @@
  * CE QUE CE FICHIER CHIFFRE, ET POURQUOI
  *   Le nom de la configuration, le budget déclaré et le total engagé parlent de
  *   la personne, pas des pièces : ce sont les trois seules colonnes envoyées
- *   dans une enveloppe AES-256-GCM (backend/crypto.php) dès qu'une clé est
- *   réglée. Elles s'écrivent alors dans `name_enc`, `budget_enc`,
- *   `total_price_enc` et la colonne en clair reste NULL. Sans clé, le site
- *   écrit en clair comme avant — et backend/check.php l'écrit, au lieu de
- *   laisser croire à une protection qui n'existe pas.
+ *   dans une enveloppe AES-256-GCM (backend/crypto.php). Elles s'écrivent dans
+ *   `name_enc`, `budget_enc`, `total_price_enc` et les colonnes en clair
+ *   restent NULL. Si la clé ou les colonnes manquent, la création est refusée
+ *   avec HTTP 503 : aucune nouvelle donnée personnelle n'est enregistrée en clair.
  *   Le catalogue (noms des pièces, caractéristiques, prix, FPS) reste en clair :
  *   MySQL doit pouvoir trier, joindre et comparer ces colonnes, ce qu'un champ
  *   chiffré ne permet plus.
@@ -122,6 +121,17 @@ function single_configuration(int $id): void
  */
 function create_configuration(): void
 {
+    // Fail closed : ne jamais enregistrer nom/budget/total en clair si le
+    // chiffrement AES-256-GCM ou les colonnes dédiées ne sont pas disponibles.
+    // La lecture publique reste inchangée, y compris pour les anciennes lignes.
+    if (!config_sealing_enabled()) {
+        send_error(
+            'Enregistrement temporairement indisponible : le chiffrement des configurations n’est pas prêt.',
+            503,
+            'L’administrateur doit configurer la clé AES-256-GCM et appliquer la mise à jour SQL des colonnes de chiffrement.'
+        );
+    }
+
     $body = request_body();
 
     $name       = clean_text(body_required($body, 'name', 'Nom de la configuration'), 150, 'Nom de la configuration');

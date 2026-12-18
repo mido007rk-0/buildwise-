@@ -94,9 +94,9 @@ function config_select_columns(): string
  * Le chiffrement est-il réellement applicable ICI, maintenant ?
  *
  * Les deux conditions, sans exception : une clé utilisable ET les colonnes qui
- * savent la recevoir. Si l'une manque, le site écrit en clair — et `check.php`
- * le dit, parce que le rôle de ce projet est de dire ce qui est protégé, pas
- * ce qui pourrait l'être.
+ * savent la recevoir. Si l'une manque, la création publique est refusée avec
+ * HTTP 503 ; les anciennes lignes restent lisibles. Le diagnostic `check.php`
+ * indique la condition manquante sans prétendre que les données sont protégées.
  */
 function config_sealing_enabled(): bool
 {
@@ -127,10 +127,10 @@ function config_sealing_off_reason(): string
 /**
  * Les colonnes et les valeurs d'un INSERT dans `configurations`.
  *
- * Clé de chiffrement présente → les trois données personnelles partent dans
- * les colonnes `*_enc`, et les colonnes en clair ne sont même pas citées :
- * elles restent NULL. Clé absente → écriture en clair, le comportement d'avant,
- * que `backend/check.php` affiche au lieu de le cacher.
+ * Une écriture n'est autorisée que si la clé AES-256-GCM ET les trois colonnes
+ * ombres sont disponibles. La route HTTP vérifie ce prérequis avant de traiter
+ * la demande ; ce garde-fou interne empêche aussi tout appelant futur de
+ * retomber silencieusement sur une écriture en clair.
  *
  * Les noms de colonnes sortent de listes fixes de CE fichier, jamais du
  * navigateur : la concaténation du SQL reste fermée, les valeurs passent
@@ -141,10 +141,9 @@ function config_sealing_off_reason(): string
 function config_write_row(string $name, ?float $budget, string $usage, string $resolution, ?float $total): array
 {
     if (!config_sealing_enabled()) {
-        return [
-            ['`name`', '`budget`', '`usage`', '`resolution`', '`total_price`'],
-            [$name, $budget, $usage, $resolution, $total],
-        ];
+        throw new CryptoException(
+            'Écriture refusée : le chiffrement AES-256-GCM ou les colonnes dédiées ne sont pas prêts.'
+        );
     }
 
     return [

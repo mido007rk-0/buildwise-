@@ -8,7 +8,7 @@
 | **Type** | Plateforme web d'aide au choix et à l'amélioration de configurations informatiques |
 | **Site en ligne** | https://buildwise.xo.je |
 | **Code source** | https://github.com/mido007rk-0/buildwise- |
-| **Version documentée** | commit `4034d38` — « BuildWise 2.0 — PHP + MySQL, version publiable » |
+| **Version documentée** | Branche `main` du dépôt GitHub ; consulter l’historique des commits pour la révision exacte |
 
 > **Note de méthode.** Tout ce qui est affirmé dans ce document a été relu dans le code du dépôt :
 > les technologies, le nombre de pages, le nombre de tables et le contenu réel des données. Là où une
