@@ -1,0 +1,13 @@
+[dependencies]
+"php/php" = "=8.3.400"
+
+[fs]
+"/app" = "."
+
+[[command]]
+name = "run"
+module = "php/php:php"
+runner = "wasi"
+
+[command.annotations.wasi]
+main-args = ["-t", "/app", "-S", "127.0.0.1:8080", "/app/wasmer-router.php"]

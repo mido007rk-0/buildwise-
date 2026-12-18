@@ -59,3 +59,73 @@ jobs:
           for file in "${files[@]}"; do
             node --check "$file"
           done
+
+  wasmer-runtime:
+    name: Runtime PHP Wasmer (PDO MySQL et mbstring)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Installer Wasmer CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl https://get.wasmer.io -sSfL | sh
+          echo "$HOME/.wasmer/bin" >> "$GITHUB_PATH"
+
+      - name: Vérifier les extensions nécessaires à BuildWise
+        shell: bash
+        run: |
+          set -euo pipefail
+          wasmer --version
+          wasmer run php/php@=8.3.400 -- -r '
+            echo "PHP_VERSION=", PHP_VERSION, PHP_EOL;
+            echo "pdo=", extension_loaded("pdo") ? "oui" : "non", PHP_EOL;
+            echo "pdo_mysql=", extension_loaded("pdo_mysql") ? "oui" : "non", PHP_EOL;
+            echo "mbstring=", extension_loaded("mbstring") ? "oui" : "non", PHP_EOL;
+            echo "PDO drivers=", implode(",", PDO::getAvailableDrivers()), PHP_EOL;
+            if (!extension_loaded("pdo_mysql") ||
+                !in_array("mysql", PDO::getAvailableDrivers(), true) ||
+                !extension_loaded("mbstring")) {
+              fwrite(STDERR, "Le runtime PHP Wasmer ne fournit pas toutes les extensions requises par BuildWise.\\n");
+              exit(1);
+            }
+          '
+
+      - name: Démarrer le projet avec le manifeste Wasmer et tester le routeur
+        shell: bash
+        run: |
+          set -euo pipefail
+          wasmer run --net . > /tmp/buildwise-wasmer.log 2>&1 &
+          server_pid=$!
+          cleanup() {
+            kill "$server_pid" 2>/dev/null || true
+            wait "$server_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          ready=0
+          for attempt in $(seq 1 45); do
+            if curl --silent --show-error --fail http://127.0.0.1:8080/ -o /tmp/buildwise-home.html; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              cat /tmp/buildwise-wasmer.log
+              exit 1
+            fi
+            sleep 1
+          done
+
+          if [ "$ready" -ne 1 ]; then
+            cat /tmp/buildwise-wasmer.log
+            echo "Le serveur PHP Wasmer ne répond pas sur le port 8080."
+            exit 1
+          fi
+
+          test -s /tmp/buildwise-home.html
+          private_status=$(curl --silent --output /dev/null --write-out "%{http_code}" http://127.0.0.1:8080/backend/config.php)
+          [ "$private_status" = "404" ]
+          sql_status=$(curl --silent --output /dev/null --write-out "%{http_code}" http://127.0.0.1:8080/database/buildwise.sql)
+          [ "$sql_status" = "404" ]

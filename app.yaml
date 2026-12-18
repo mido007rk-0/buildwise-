@@ -1,0 +1,17 @@
+kind: wasmer.io/App.v0
+# Remplacer cette valeur par le namespace exact du compte Wasmer avant le déploiement.
+owner: YOUR_WASMER_USERNAME
+name: buildwise
+package: .
+
+redirect:
+  force_https: true
+
+scaling:
+  mode: single_concurrency
+
+# Les identifiants sont injectés par Wasmer dans DB_HOST, DB_PORT,
+# DB_NAME, DB_USERNAME et DB_PASSWORD.
+capabilities:
+  database:
+    engine: mysql
