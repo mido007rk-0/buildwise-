@@ -1,0 +1,41 @@
+name: BuildWise - contrôles de syntaxe
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, "audit/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    name: Vérifier PHP et JavaScript
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
+      - name: Installer PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.2"
+          tools: none
+
+      - name: Vérifier la syntaxe PHP
+        run: |
+          set -eu
+          find backend -type f -name '*.php' -print0 | xargs -0 -r -n1 php -l
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Vérifier la syntaxe JavaScript
+        run: |
+          set -eu
+          for file in assets/js/*.js; do
+            node --check "$file"
+          done
