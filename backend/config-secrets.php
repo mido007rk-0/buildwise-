@@ -127,10 +127,9 @@ function config_sealing_off_reason(): string
 /**
  * Les colonnes et les valeurs d'un INSERT dans `configurations`.
  *
- * Clé de chiffrement présente → les trois données personnelles partent dans
- * les colonnes `*_enc`, et les colonnes en clair ne sont même pas citées :
- * elles restent NULL. Clé absente → écriture en clair, le comportement d'avant,
- * que `backend/check.php` affiche au lieu de le cacher.
+ * Une écriture n'est autorisée que si la clé AES-256-GCM ET les trois colonnes
+ * ombres sont disponibles. En cas de configuration incomplète, l'API doit
+ * refuser l'écriture plutôt que d'enregistrer silencieusement les données en clair.
  *
  * Les noms de colonnes sortent de listes fixes de CE fichier, jamais du
  * navigateur : la concaténation du SQL reste fermée, les valeurs passent
