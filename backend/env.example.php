@@ -28,7 +28,7 @@ define('BUILDWISE_DB_HOST',     '<HOTE_MYSQL>');          // « MySQL Host » du
 define('BUILDWISE_DB_PORT',     '3306');                      // presque toujours 3306
 define('BUILDWISE_DB_NAME',     '<NOM_DE_LA_BASE>');    // nom complet de la base
 define('BUILDWISE_DB_USER',     '<UTILISATEUR>');              // utilisateur de la base
-define('BUILDWISE_DB_PASSWORD', '<MOT_DE_PASSE>');               // mot de passe choisi ici
+define('BUILDWISE_DB_PASSWORD', '');                         // renseigne le mot de passe MySQL sur le serveur
 // ----------------------------------------------------------------------------
 
 // Deux réglages que tu peux laisser tels quels.
