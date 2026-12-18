@@ -157,10 +157,12 @@ function save_observation(): void
     $low  = min($first, $second);
     $high = max($first, $second);
 
+    // Vérifie les deux identifiants en un seul aller-retour SQL.
+    $statement = db()->prepare('SELECT `id` FROM `components` WHERE `id` IN (?, ?)');
+    $statement->execute([$low, $high]);
+    $existingIds = array_map('intval', $statement->fetchAll(PDO::FETCH_COLUMN));
     foreach ([$low, $high] as $componentId) {
-        $statement = db()->prepare('SELECT `id` FROM `components` WHERE `id` = ?');
-        $statement->execute([$componentId]);
-        if ($statement->fetch() === false) {
+        if (!in_array($componentId, $existingIds, true)) {
             send_error("Le composant id $componentId n'existe pas dans la table components.", 404, 'Choisis deux composants existants dans admin.html.');
         }
     }
