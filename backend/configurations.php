@@ -256,33 +256,43 @@ function resolve_parts($parts): array
         return [];
     }
 
-    // Chaque référence utilise une requête préparée fixe. La limite de 64
-    // entrées empêche une rafale de lectures excessive et évite de construire
-    // dynamiquement une clause SQL IN à partir des données de la requête.
-    $bySlug = [];
-    $byId = [];
-    $findBySlug = db()->prepare(
-        'SELECT `id`, `slug` FROM `components` WHERE `slug` = ? LIMIT 1'
-    );
-    $findById = db()->prepare(
-        'SELECT `id` FROM `components` WHERE `id` = ? LIMIT 1'
-    );
-
+    // Résout toutes les références en deux requêtes préparées au maximum.
+    // Les valeurs restent des paramètres : seuls les marqueurs IN sont construits.
+    $wantedIds = [];
+    $wantedSlugs = [];
     foreach ($wanted as $entry) {
         if ($entry['isId']) {
-            $id = (int) $entry['ref'];
-            if (!array_key_exists($id, $byId)) {
-                $findById->execute([$id]);
-                $row = $findById->fetch();
-                $byId[$id] = $row === false ? null : (int) $row['id'];
-            }
+            $wantedIds[] = (int) $entry['ref'];
         } else {
-            $slug = $entry['ref'];
-            if (!array_key_exists($slug, $bySlug)) {
-                $findBySlug->execute([$slug]);
-                $row = $findBySlug->fetch();
-                $bySlug[$slug] = $row === false ? null : (int) $row['id'];
-            }
+            $wantedSlugs[] = $entry['ref'];
+        }
+    }
+
+    $wantedIds = array_values(array_unique($wantedIds));
+    $wantedSlugs = array_values(array_unique($wantedSlugs));
+    $bySlug = [];
+    $byId = [];
+
+    if ($wantedIds !== []) {
+        $idPlaceholders = implode(', ', array_fill(0, count($wantedIds), '?'));
+        $findIds = db()->prepare(
+            "SELECT `id` FROM `components` WHERE `id` IN ($idPlaceholders)"
+        );
+        $findIds->execute($wantedIds);
+        foreach ($findIds->fetchAll(PDO::FETCH_COLUMN) as $foundId) {
+            $foundId = (int) $foundId;
+            $byId[$foundId] = $foundId;
+        }
+    }
+
+    if ($wantedSlugs !== []) {
+        $slugPlaceholders = implode(', ', array_fill(0, count($wantedSlugs), '?'));
+        $findSlugs = db()->prepare(
+            "SELECT `id`, `slug` FROM `components` WHERE `slug` IN ($slugPlaceholders)"
+        );
+        $findSlugs->execute($wantedSlugs);
+        foreach ($findSlugs->fetchAll() as $row) {
+            $bySlug[(string) $row['slug']] = (int) $row['id'];
         }
     }
 
