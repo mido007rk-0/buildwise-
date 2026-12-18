@@ -49,6 +49,10 @@ $lines = [];
 if ($apply && $revert) {
     $lines[] = 'Choisis l\'un ou l\'autre : --apply chiffre, --revert déchiffre. Pas les deux.';
     $ok      = false;
+} elseif ($purge && (!$apply || $revert)) {
+    $lines[] = '--purge-plain exige --apply et ne peut pas être combiné avec --revert.';
+    $lines[] = 'Aucune opération n\'a été lancée et aucune donnée n\'a été modifiée.';
+    $ok      = false;
 } else {
     $ok = migrate($apply, $revert, $purge, $lines);
 }
