@@ -11,7 +11,7 @@ declare(strict_types=1);
 
 $rawPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 $decodedPath = is_string($rawPath) ? rawurldecode($rawPath) : '/';
-$decodedPath = str_replace('\\\\', '/', $decodedPath);
+$decodedPath = str_replace('\\', '/', $decodedPath);
 
 // Canonicalise les segments avant toute règle d'accès : /a/../backend/x.php
 // doit être traité comme /backend/x.php, jamais comme un chemin distinct.
