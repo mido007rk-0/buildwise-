@@ -372,7 +372,7 @@ function tabComponents() {
 function describeSpecs(specs) {
   const entries = Object.entries(specs || {});
   if (entries.length === 0) return 'Aucune caractéristique enregistrée.';
-  return entries.map(([key, value]) => `${key} : ${value}`).join(' · ');
+  return entries.map(([key, value]) => `${esc(key)} : ${esc(value)}`).join(' · ');
 }
 
 /** Vrai quand c'est le formulaire de l'onglet affiché qui rectifie une ligne. */
