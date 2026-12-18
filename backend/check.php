@@ -147,8 +147,15 @@ if ($connected) {
 
     // Les compteurs de lignes n'ont d'intérêt que si toute la structure est là.
     if (array_diff(array_keys(EXPECTED_TABLES), $present) === []) {
+        // Un seul aller-retour SQL pour les compteurs des tables attendues.
+        $countQueries = [];
+        foreach (array_keys(EXPECTED_TABLES) as $table) {
+            $countQueries[] = 'SELECT ' . $pdo->quote($table) . ' AS table_name, COUNT(*) AS row_count FROM ' . db_ident($table);
+        }
+        $tableCounts = $pdo->query(implode(' UNION ALL ', $countQueries))->fetchAll(PDO::FETCH_KEY_PAIR);
+
         foreach (EXPECTED_TABLES as $table => $minimum) {
-            $count = (int) $pdo->query('SELECT COUNT(*) FROM ' . db_ident($table))->fetchColumn();
+            $count = (int) ($tableCounts[$table] ?? 0);
             record(
                 $checks,
                 'Tables',
@@ -243,10 +250,12 @@ record(
 );
 
 if ($connected) {
-    $compteParNom = [];
+    $countQueries = [];
     foreach (array_keys(EXPECTED_TABLES) as $table) {
-        $compteParNom[$table] = (int) $pdo->query('SELECT COUNT(*) FROM ' . db_ident($table))->fetchColumn();
+        $countQueries[] = 'SELECT ' . $pdo->quote($table) . ' AS table_name, COUNT(*) AS row_count FROM ' . db_ident($table);
     }
+    $compteParNom = $pdo->query(implode(' UNION ALL ', $countQueries))->fetchAll(PDO::FETCH_KEY_PAIR);
+    $compteParNom = array_map('intval', $compteParNom);
 
     record(
         $checks,
@@ -388,13 +397,12 @@ if ($connected) {
         $statement = $pdo->prepare('DELETE FROM `components` WHERE `id` = ?');
         $statement->execute([$newId]);
 
-        $orphans = 0;
-        foreach (['component_prices', 'configuration_components'] as $linkedTable) {
-            // Nom pris dans la liste écrite ici, et passé par db_ident().
-            $counter = $pdo->prepare('SELECT COUNT(*) FROM ' . db_ident($linkedTable) . ' WHERE `component_id` = ?');
-            $counter->execute([$newId]);
-            $orphans += (int) $counter->fetchColumn();
-        }
+        // Deux compteurs regroupés dans une seule requête.
+        $orphanSql = 'SELECT COUNT(*) AS orphan_count FROM ' . db_ident('component_prices') . ' WHERE `component_id` = ?'
+            . ' UNION ALL SELECT COUNT(*) AS orphan_count FROM ' . db_ident('configuration_components') . ' WHERE `component_id` = ?';
+        $orphanCheck = $pdo->prepare($orphanSql);
+        $orphanCheck->execute([$newId, $newId]);
+        $orphans = array_sum(array_map('intval', $orphanCheck->fetchAll(PDO::FETCH_COLUMN)));
         record($checks, 'Opérations SQL', 'DELETE en cascade (aucune ligne orpheline)', $orphans === 0, $orphans . ' orpheline(s) restante(s)', '');
     } catch (Throwable $error) {
         record($checks, 'Opérations SQL', 'Test CRUD interrompu', false, $error->getMessage(), 'Voir les journaux PHP.');
