@@ -1,11 +1,11 @@
 # Préparation de BuildWise pour Wasmer Edge
 
-Ce dépôt contient maintenant un manifeste PHP (wasmer.toml), un modèle d'application
+Ce dépôt contient un manifeste PHP (wasmer.toml), un modèle d'application
 Wasmer (app.yaml) et un routeur HTTP (wasmer-router.php).
 
 ## Ce qui est configuré
 
-- PHP 8.3.4 via le paquet php/php.
+- Le paquet `php/php` est épinglé sur la version `8.3.404-beta.4` publiée dans le registre Wasmer au moment de cette préparation.
 - Le serveur PHP intégré sert la racine du dépôt, sans déplacer les pages ni les dossiers.
 - La connexion MySQL utilise les variables fournies par Wasmer :
   DB_HOST, DB_PORT, DB_NAME, DB_USERNAME et DB_PASSWORD.
