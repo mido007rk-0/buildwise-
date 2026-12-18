@@ -5,7 +5,7 @@ Wasmer (app.yaml) et un routeur HTTP (wasmer-router.php).
 
 ## Ce qui est configuré
 
-- Le paquet `php/php` est épinglé sur la version `8.3.4-beta.4`, confirmée dans le registre Wasmer. La présence de `pdo_mysql` doit être validée séparément par un test du runtime.
+- Le paquet `php/php` est épinglé sur la version `8.3.400`, recommandée dans l'annonce officielle Wasmer sur le support PHP/MySQL. La présence de `pdo_mysql` doit être validée séparément par un test du runtime.
 - Le serveur PHP intégré sert la racine du dépôt, sans déplacer les pages ni les dossiers.
 - La connexion MySQL utilise les variables fournies par Wasmer :
   DB_HOST, DB_PORT, DB_NAME, DB_USERNAME et DB_PASSWORD.
