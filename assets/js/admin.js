@@ -112,6 +112,49 @@ const statusLabels = { compatible: 'Compatible', incompatible: 'Incompatible', u
 /* ---------------------------------------------------------------------- */
 
 /** Échappe le HTML : une valeur saisie ne peut pas casser la page. */
+// Le HTML des vues est analysé dans un document inerte, puis reconstruit
+// avec une liste blanche stricte avant insertion dans la page.
+function safeAdminFragment(markup) {
+  const allowedTags = new Set([
+    'A', 'B', 'BUTTON', 'CODE', 'DATALIST', 'DIV', 'FORM', 'H1',
+    'INPUT', 'LABEL', 'OPTGROUP', 'OPTION', 'P', 'SECTION', 'SELECT',
+    'SMALL', 'SPAN'
+  ]);
+  const allowedAttrs = new Set([
+    'class', 'id', 'href', 'target', 'rel', 'title', 'type', 'name',
+    'value', 'placeholder', 'list', 'max', 'maxlength', 'step',
+    'autocomplete', 'for', 'label'
+  ]);
+  const parsed = new DOMParser().parseFromString(String(markup), 'text/html');
+  const fragment = document.createDocumentFragment();
+
+  function copy(node, parent) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      parent.appendChild(document.createTextNode(node.nodeValue || ''));
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE || !allowedTags.has(node.tagName)) return;
+
+    const tag = node.tagName;
+    const clean = document.createElement(tag.toLowerCase());
+    for (const attr of Array.from(node.attributes)) {
+      const name = attr.name.toLowerCase();
+      if (name.startsWith('on') || name === 'style') continue;
+      if (!allowedAttrs.has(name) && !name.startsWith('data-')) continue;
+      if (name === 'href' && !/^(https?:\\/\\/|\\/|\\.\\/|\\.\\.\\/|#)/i.test(attr.value.trim())) continue;
+      clean.setAttribute(name, attr.value);
+    }
+    if (tag === 'A' && clean.getAttribute('target') === '_blank') {
+      clean.setAttribute('rel', 'noopener noreferrer');
+    }
+    parent.appendChild(clean);
+    for (const child of Array.from(node.childNodes)) copy(child, clean);
+  }
+
+  for (const child of Array.from(parsed.body.childNodes)) copy(child, fragment);
+  return fragment;
+}
+
 const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const val = (field, fallback = '') => ADMIN.values[field] ?? fallback;
@@ -721,7 +764,7 @@ function render() {
     ? `<div class="alert bad">Échec de l'opération : ${esc(ADMIN.error.message)}${ADMIN.error.hint ? ` — ${esc(ADMIN.error.hint)}` : ''}</div>`
     : '';
 
-  document.getElementById('admin').innerHTML = `
+  const adminMarkup = `
   <div class="admin-wrap">
     <div class="admin-top">
       <div>
@@ -754,6 +797,7 @@ function render() {
       <div class="stack">${content.right}</div>
     </div>
   </div>`;
+  document.getElementById('admin').replaceChildren(safeAdminFragment(adminMarkup));
 
   // Second relevé : un <select> non touché par l'utilisateur a déjà une valeur
   // affichée (le premier composant de la liste). On l'enregistre pour que le
