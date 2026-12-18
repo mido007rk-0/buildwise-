@@ -36,6 +36,7 @@ require_once __DIR__ . '/config.php';
 const ADMIN_COOKIE = 'buildwise_admin';
 const ADMIN_FLAG   = 'buildwise_admin_ok';
 const CSRF_KEY     = 'buildwise_csrf';
+const ADMIN_IDLE_TIMEOUT = 1800; // 30 minutes sans activité
 
 /** Combien de fois on peut se tromper avant une pause, et combien de temps. */
 const MAX_FAILED   = 5;
@@ -112,7 +113,20 @@ function is_admin(): bool
 {
     admin_session();
 
-    return !empty($_SESSION[ADMIN_FLAG]);
+    if (empty($_SESSION[ADMIN_FLAG])) {
+        return false;
+    }
+
+    $lastActivity = (int) ($_SESSION['buildwise_admin_last_activity'] ?? 0);
+    if ($lastActivity <= 0 || $lastActivity < time() - ADMIN_IDLE_TIMEOUT) {
+        $_SESSION = [];
+        session_regenerate_id(true);
+        return false;
+    }
+
+    $_SESSION['buildwise_admin_last_activity'] = time();
+
+    return true;
 }
 
 /**
@@ -324,6 +338,7 @@ function admin_login(string $password, int &$secondsLeft = 0): bool
     throttle_reset();
     session_regenerate_id(true);
     $_SESSION[ADMIN_FLAG] = true;
+    $_SESSION['buildwise_admin_last_activity'] = time();
     unset($_SESSION['buildwise_fails'], $_SESSION['buildwise_block_until']);
 
     // Un jeton neuf pour cette session connectée.
