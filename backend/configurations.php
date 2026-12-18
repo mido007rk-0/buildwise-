@@ -216,6 +216,12 @@ function resolve_parts($parts): array
         return [];
     }
 
+    // Le catalogue comporte peu de catégories : borne les entrées pour éviter
+    // qu'une requête publique fabrique une liste SQL démesurée.
+    if (count($parts) > 64) {
+        send_error('Trop de composants dans cette configuration.', 422, 'Une configuration ne peut contenir plus de 64 entrées de composants.');
+    }
+
     // PC Builder envoie { "cpu": "r5-7600", ... } ; on accepte aussi
     // [ { "slug": "r5-7600", "quantity": 2 }, ... ] pour une saisie fine.
     $wanted = [];
