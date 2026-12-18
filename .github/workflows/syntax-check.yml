@@ -107,7 +107,7 @@ jobs:
 
           ready=0
           for attempt in $(seq 1 45); do
-            if curl --silent --show-error --fail http://127.0.0.1:8080/ -o /tmp/buildwise-home.html; then
+            if curl --silent --show-error --fail --dump-header /tmp/buildwise-headers.txt http://127.0.0.1:8080/ -o /tmp/buildwise-home.html; then
               ready=1
               break
             fi
@@ -125,6 +125,22 @@ jobs:
           fi
 
           test -s /tmp/buildwise-home.html
+
+          # Vérifie les en-têtes réellement émis par le routeur Wasmer.
+          # Ces contrôles empêchent une régression silencieuse des protections HTTP.
+          for header in \
+            "^Strict-Transport-Security:" \
+            "^X-Content-Type-Options: nosniff" \
+            "^X-Frame-Options: SAMEORIGIN" \
+            "^Referrer-Policy: same-origin" \
+            "^Content-Security-Policy:"; do
+            if ! grep -Eiq "$header" /tmp/buildwise-headers.txt; then
+              echo "En-tête de sécurité absent du runtime Wasmer : $header"
+              cat /tmp/buildwise-headers.txt
+              exit 1
+            fi
+          done
+
           private_status=$(curl --silent --output /dev/null --write-out "%{http_code}" http://127.0.0.1:8080/backend/config.php)
           [ "$private_status" = "404" ]
           sql_status=$(curl --silent --output /dev/null --write-out "%{http_code}" http://127.0.0.1:8080/database/buildwise.sql)
