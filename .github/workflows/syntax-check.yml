@@ -42,6 +42,11 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Tester le chiffrement AES-256-GCM
+        env:
+          BUILDWISE_CRYPTO_KEY: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+        run: php tests/crypto-test.php
+
       - name: Vérifier la syntaxe de tous les fichiers JavaScript
         shell: bash
         run: |
