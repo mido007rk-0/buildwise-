@@ -199,12 +199,16 @@ function throttle_prune(array $state): array
     return $state;
 }
 
-/** Cette adresse est-elle en pause ? Retourne les secondes restantes (0 = libre). */
+/**
+ * Cette adresse est-elle en pause ?
+ * Retourne les secondes restantes, 0 si libre, -1 si le stockage est indisponible.
+ * Une indisponibilité ne doit pas désactiver silencieusement le verrou anti-bruteforce.
+ */
 function throttle_wait(): int
 {
     $opened = throttle_open();
     if ($opened === null) {
-        return 0;
+        return -1;
     }
 
     [$handle, $state] = $opened;
@@ -277,8 +281,18 @@ function admin_login(string $password, int &$secondsLeft = 0): bool
         return false;
     }
 
-    // Deuxième verrou, indépendant du cookie cette fois.
+    // Deuxième verrou, indépendant du cookie cette fois. Si le registre
+    // persistant est indisponible, on refuse temporairement la connexion :
+    // retomber sur la seule session permettrait de contourner le verrou en
+    // renouvelant le cookie à chaque tentative.
     $ipWait = throttle_wait();
+    if ($ipWait < 0) {
+        send_error(
+            'Connexion administrateur temporairement indisponible.',
+            503,
+            'Le stockage anti-tentatives est indisponible. Réessaie lorsque le serveur pourra écrire dans backend/state/.'
+        );
+    }
     if ($ipWait > $secondsLeft) {
         $secondsLeft = $ipWait;
         return false;
