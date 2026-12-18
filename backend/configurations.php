@@ -246,39 +246,43 @@ function resolve_parts($parts): array
         return [];
     }
 
-    $slugs = array_values(array_unique(array_column(array_filter($wanted, static fn(array $w): bool => !$w['isId']), 'ref')));
-    $ids   = array_values(array_unique(array_map('intval', array_column(array_filter($wanted, static fn(array $w): bool => $w['isId']), 'ref'))));
-
+    // Chaque référence utilise une requête préparée fixe. La limite de 64
+    // entrées empêche une rafale de lectures excessive et évite de construire
+    // dynamiquement une clause SQL IN à partir des données de la requête.
     $bySlug = [];
-    if ($slugs !== []) {
-        // Liste de marqueurs générée côté serveur (uniquement des « ? »).
-        // Les valeurs venant du visiteur restent toutes transmises à execute().
-        // La concaténation de ces marqueurs n'est pas une concaténation de données.
-        $placeholders = implode(', ', array_fill(0, count($slugs), '?'));
-        $statement    = db()->prepare("SELECT `id`, `slug` FROM `components` WHERE `slug` IN ($placeholders)");
-        $statement->execute($slugs);
-        foreach ($statement->fetchAll() as $row) {
-            $bySlug[$row['slug']] = (int) $row['id'];
-        }
-    }
-
     $byId = [];
-    if ($ids !== []) {
-        // Même principe : seuls des marqueurs SQL fixes sont assemblés ici ;
-        // les identifiants sont liés séparément dans execute().
-        $placeholders = implode(', ', array_fill(0, count($ids), '?'));
-        $statement    = db()->prepare("SELECT `id` FROM `components` WHERE `id` IN ($placeholders)");
-        $statement->execute($ids);
-        $byId = array_map(static fn(array $row): int => (int) $row['id'], $statement->fetchAll());
+    $findBySlug = db()->prepare(
+        'SELECT `id`, `slug` FROM `components` WHERE `slug` = ? LIMIT 1'
+    );
+    $findById = db()->prepare(
+        'SELECT `id` FROM `components` WHERE `id` = ? LIMIT 1'
+    );
+
+    foreach ($wanted as $entry) {
+        if ($entry['isId']) {
+            $id = (int) $entry['ref'];
+            if (!array_key_exists($id, $byId)) {
+                $findById->execute([$id]);
+                $row = $findById->fetch();
+                $byId[$id] = $row === false ? null : (int) $row['id'];
+            }
+        } else {
+            $slug = $entry['ref'];
+            if (!array_key_exists($slug, $bySlug)) {
+                $findBySlug->execute([$slug]);
+                $row = $findBySlug->fetch();
+                $bySlug[$slug] = $row === false ? null : (int) $row['id'];
+            }
+        }
     }
 
     $result = [];
     foreach ($wanted as $entry) {
         $componentId = $entry['isId']
-            ? (int) $entry['ref']
+            ? ($byId[(int) $entry['ref']] ?? null)
             : ($bySlug[$entry['ref']] ?? null);
 
-        if ($componentId === null || ($entry['isId'] && !in_array($componentId, $byId, true))) {
+        if ($componentId === null) {
             continue;
         }
         // Une catégorie ne doit apparaître qu'une fois : la quantité s'accumule.
