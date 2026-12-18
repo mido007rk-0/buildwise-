@@ -208,7 +208,10 @@ function throttle_wait(): int
     }
 
     [$handle, $state] = $opened;
-    $until = (int) ($state[throttle_key()]['until'] ?? 0);
+    $state = throttle_prune($state);
+    $entry = $state[throttle_key()] ?? [];
+    $until = is_array($entry) ? (int) ($entry['until'] ?? 0) : 0;
+    flock($handle, LOCK_UN);
     fclose($handle);
 
     return $until > time() ? $until - time() : 0;
@@ -226,8 +229,10 @@ function throttle_fail(): int
     }
 
     [$handle, $state] = $opened;
+    $state = throttle_prune($state);
     $key   = throttle_key();
-    $fails = (int) ($state[$key]['fails'] ?? 0) + 1;
+    $entry = $state[$key] ?? [];
+    $fails = (is_array($entry) ? (int) ($entry['fails'] ?? 0) : 0) + 1;
 
     $state[$key] = ['fails' => $fails, 'until' => 0, 'at' => time()];
     $blocks      = 0;
@@ -251,8 +256,9 @@ function throttle_reset(): void
     }
 
     [$handle, $state] = $opened;
+    $state = throttle_prune($state);
     unset($state[throttle_key()]);
-    throttle_write($handle, throttle_prune($state));
+    throttle_write($handle, $state);
 }
 
 /**
