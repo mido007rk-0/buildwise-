@@ -36,9 +36,11 @@
  *   Elle ne vit NI dans ce fichier, NI dans la base, NI dans le JavaScript. Elle
  *   vient de la variable d'environnement BUILDWISE_CRYPTO_KEY (ou de la constante
  *   du même nom dans backend/env.php, seule voie possible chez la plupart des
- *   hébergeurs gratuits où `putenv` est interdit). Sans clé : le site continue de
- *   fonctionner exactement comme avant, il écrit en clair, et backend/check.php
- *   l'écrit sans détour. Aucun faux-semblant.
+ *   hébergeurs gratuits où `putenv` est interdit). Sans clé, la création de
+ *   nouvelles configurations est refusée (HTTP 503) : aucune nouvelle donnée
+ *   personnelle n'est enregistrée en clair. Les anciennes configurations
+ *   restent lisibles ; leur contenu historique n'est pas automatiquement migré.
+ *   backend/check.php indique l'état réel du chiffrement.
  */
 
 require_once __DIR__ . '/config.php';
