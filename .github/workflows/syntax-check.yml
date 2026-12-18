@@ -97,7 +97,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          wasmer run . > /tmp/buildwise-wasmer.log 2>&1 &
+          wasmer run --net . > /tmp/buildwise-wasmer.log 2>&1 &
           server_pid=$!
           cleanup() {
             kill "$server_pid" 2>/dev/null || true
