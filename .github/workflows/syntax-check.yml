@@ -64,6 +64,9 @@ jobs:
     name: Runtime PHP Wasmer (PDO MySQL et mbstring)
     runs-on: ubuntu-latest
     steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+
       - name: Installer Wasmer CLI
         shell: bash
         run: |
