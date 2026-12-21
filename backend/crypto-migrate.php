@@ -71,59 +71,28 @@ exit($ok ? 0 : 1);
 function migrate(bool $apply, bool $revert, bool $purge, array &$lines): bool
 {
     if (!enc_columns_exist(['name_enc', 'budget_enc', 'total_price_enc'])) {
-        $lines[] = 'ARRÊT : la base n\'a pas encore les colonnes `name_enc`, `budget_enc`, `total_price_enc`.';
-        $lines[] = 'Importe d\'abord database/update-2026-11-25.sql dans phpMyAdmin (base « ' . DB_NAME . ' » cochée).';
-        $lines[] = 'Ce script n\'ajoute jamais une colonne lui-même : une structure de base se change avec';
-        $lines[] = 'un fichier SQL que chacun peut relire, pas avec un outil qui la modifierait en passant.';
-        return false;
+        return migration_schema_error($lines);
     }
 
-    $rows = db()->query('SELECT ' . CONFIG_COLUMNS . ' FROM `configurations` ORDER BY `id`')->fetchAll();
-
-    $lines[] = 'Base            : ' . DB_NAME;
-    $lines[] = 'Lignes          : ' . count($rows) . ' configuration(s)';
-    $lines[] = 'Clé réglée      : ' . (crypto_ready() ? 'oui, ' . strlen(crypto_key()) * 8 . ' bits' : 'NON');
-    $lines[] = '';
+    $rows = db()->query('SELECT ' . CONFIG_COLUMNS . ' FROM \`configurations\` ORDER BY \`id\`')->fetchAll();
+    migration_append_overview($rows, $lines);
 
     if ($rows === []) {
         $lines[] = 'Rien à faire : aucune configuration en base.';
         return true;
     }
 
-    $clearOnly = 0;
-    $partial   = 0;
-    $sealedAll = 0;
-    foreach ($rows as $row) {
-        $hasPlain  = config_has_clear($row);
-        $hasShadow = config_has_sealed($row);
-        if ($hasPlain && $hasShadow) {
-            $partial++;
-        } elseif ($hasShadow) {
-            $sealedAll++;
-        } elseif ($hasPlain) {
-            $clearOnly++;
-        }
-    }
-
-    $lines[] = sprintf('Départ          : %d entièrement chiffrée(s) · %d encore en clair · %d à moitié chiffrée(s)', $sealedAll, $clearOnly, $partial);
-    $lines[] = '';
+    $counts = migration_count_rows($rows);
+    migration_append_counts($counts, $lines);
 
     if (!$apply && !$revert && !$purge) {
-        $lines[] = 'MODE SECOURS — rien n\'a été écrit. Voici ce que ferait --apply :';
-        $lines[] = sprintf('  · %d ligne(s) en clair recevraient une enveloppe dans name_enc / budget_enc / total_price_enc.', $clearOnly + $partial);
-        $lines[] = sprintf('  · %d ombre(s) déjà remplie(s) resteraient telles quelles : pas de double chiffrement.', $sealedAll);
-        $lines[] = '  · chaque ligne serait relue depuis MySQL et déchiffrée, puis comparée à sa valeur d\'origine.';
-        $lines[] = '';
-        $lines[] = 'Pour écrire          : --apply';
-        $lines[] = 'Pour effacer le clair : --apply --purge-plain   (une fois que tout se relit bien)';
-        $lines[] = 'Pour revenir en arrière : --revert   (le déchiffré revient dans les colonnes en clair)';
+        migration_append_dry_run($counts, $lines);
         return true;
     }
 
     if (!crypto_ready()) {
         $lines[] = 'ARRÊT : aucune clé de chiffrement utilisable (BUILDWISE_CRYPTO_KEY vide ou mal écrite).';
-        $lines[] = 'Ouvre backend/new-key.php depuis ton ordinateur, copie la ligne qu\'il affiche dans backend/env.php,';
-        $lines[] = 'puis relance. Sans clé, il n\'y a rien à chiffrer — et rien à déchiffrer non plus.';
+        $lines[] = 'La clé existante doit rester configurée dans l’environnement privé ; aucune donnée n’a été modifiée.';
         return false;
     }
 
@@ -131,38 +100,122 @@ function migrate(bool $apply, bool $revert, bool $purge, array &$lines): bool
     $pdo->beginTransaction();
 
     try {
-        $counts = ['sealed' => 0, 'untouched' => 0, 'purged' => 0, 'reverted' => 0, 'checked' => 0];
-
-        foreach ($rows as $row) {
-            if ($revert) {
-                if (row_revert($row, $pdo)) {
-                    $counts['reverted']++;
-                }
-                $counts['checked']++;
-                continue;
-            }
-
-            if (row_encrypt($row, $pdo)) {
-                $counts['sealed']++;
-            } else {
-                $counts['untouched']++;
-            }
-            $counts['checked']++;
-
-            if ($purge && row_purge($row, $pdo)) {
-                $counts['purged']++;
-            }
-        }
-
+        $result = migration_process_rows($rows, $pdo, $revert, $purge);
         $pdo->commit();
     } catch (Throwable $error) {
         $pdo->rollBack();
-        $lines[] = 'ÉCHEC : tout est annulé, aucune ligne n\'a été modifiée en base.';
+        $lines[] = 'ÉCHEC : tout est annulé, aucune ligne n’a été modifiée en base.';
         $lines[] = 'Raison : ' . $error->getMessage();
-        $lines[] = 'C\'est la transaction qui parle : les valeurs d\'origine sont toujours là, intactes.';
         return false;
     }
 
+    migration_append_result($result, $revert, $purge, $lines);
+
+    return true;
+}
+
+/** Signaler une structure incomplète sans toucher à la base. */
+function migration_schema_error(array &$lines): bool
+{
+    $lines[] = 'ARRÊT : la base n’a pas encore les colonnes name_enc, budget_enc, total_price_enc.';
+    $lines[] = 'La structure doit être mise à jour par un fichier SQL relu séparément.';
+    return false;
+}
+
+/** Afficher le contexte général sans exposer de valeur personnelle. */
+function migration_append_overview(array $rows, array &$lines): void
+{
+    $lines[] = 'Base            : ' . DB_NAME;
+    $lines[] = 'Lignes          : ' . count($rows) . ' configuration(s)';
+    $lines[] = 'Clé réglée      : ' . (crypto_ready() ? 'oui' : 'NON');
+    $lines[] = '';
+}
+
+/** Classer les lignes selon l’état des colonnes claires et chiffrées. */
+function migration_count_rows(array $rows): array
+{
+    $counts = ['clear' => 0, 'partial' => 0, 'sealed' => 0];
+
+    foreach ($rows as $row) {
+        $hasPlain = config_has_clear($row);
+        $hasShadow = config_has_sealed($row);
+
+        if ($hasPlain && $hasShadow) {
+            $counts['partial']++;
+        } elseif ($hasShadow) {
+            $counts['sealed']++;
+        } elseif ($hasPlain) {
+            $counts['clear']++;
+        }
+    }
+
+    return $counts;
+}
+
+/** Afficher le bilan initial. */
+function migration_append_counts(array $counts, array &$lines): void
+{
+    $lines[] = sprintf(
+        'Départ          : %d entièrement chiffrée(s) · %d encore en clair · %d à moitié chiffrée(s)',
+        $counts['sealed'],
+        $counts['clear'],
+        $counts['partial']
+    );
+    $lines[] = '';
+}
+
+/** Expliquer le mode simulation : aucune écriture n’est effectuée. */
+function migration_append_dry_run(array $counts, array &$lines): void
+{
+    $lines[] = 'MODE SECOURS — rien n’a été écrit. Voici ce que ferait --apply :';
+    $lines[] = sprintf(
+        '  · %d ligne(s) en clair recevraient une enveloppe.',
+        $counts['clear'] + $counts['partial']
+    );
+    $lines[] = sprintf('  · %d ligne(s) déjà chiffrée(s) resteraient inchangées.', $counts['sealed']);
+    $lines[] = '  · chaque ligne serait relue et comparée à sa valeur d’origine.';
+    $lines[] = '';
+    $lines[] = 'Pour écrire : --apply';
+    $lines[] = 'Pour effacer le clair après vérification : --apply --purge-plain';
+    $lines[] = 'Pour revenir en arrière : --revert';
+}
+
+/**
+ * Traiter toutes les lignes dans la transaction ouverte par migrate().
+ *
+ * @return array{sealed:int,untouched:int,purged:int,reverted:int,checked:int}
+ */
+function migration_process_rows(array $rows, PDO $pdo, bool $revert, bool $purge): array
+{
+    $counts = ['sealed' => 0, 'untouched' => 0, 'purged' => 0, 'reverted' => 0, 'checked' => 0];
+
+    foreach ($rows as $row) {
+        if ($revert) {
+            if (row_revert($row, $pdo)) {
+                $counts['reverted']++;
+            }
+            $counts['checked']++;
+            continue;
+        }
+
+        if (row_encrypt($row, $pdo)) {
+            $counts['sealed']++;
+        } else {
+            $counts['untouched']++;
+        }
+        $counts['checked']++;
+
+        if ($purge && row_purge($row, $pdo)) {
+            $counts['purged']++;
+        }
+    }
+
+    return $counts;
+}
+
+/** Afficher le résultat après validation de la transaction. */
+function migration_append_result(array $counts, bool $revert, bool $purge, array &$lines): void
+{
     $lines[] = $revert
         ? sprintf('RETOUR ARRIÈRE terminé : %d ligne(s) remise(s) en clair, ombres chiffrées vidées.', $counts['reverted'])
         : sprintf(
@@ -172,11 +225,8 @@ function migrate(bool $apply, bool $revert, bool $purge, array &$lines): bool
             $counts['untouched'],
             $counts['purged']
         );
-    $lines[] = sprintf('Contrôle : %d ligne(s) relues depuis MySQL et déchiffrées, 0 écart avec la valeur d\'origine.', $counts['checked']);
-    $lines[] = '';
-    $lines[] = 'Va voir backend/check.php : le groupe « Chiffrement des données » doit être entièrement vert.';
-
-    return true;
+    $lines[] = sprintf('Contrôle : %d ligne(s) relues depuis MySQL et déchiffrées, 0 écart.', $counts['checked']);
+    $lines[] = 'Le contrôle final est disponible dans backend/check.php.';
 }
 
 /** Les trois colonnes ombres existent-elles bien dans cette base ? */
