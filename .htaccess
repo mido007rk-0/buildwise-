@@ -64,6 +64,7 @@ Options -Indexes
   Header set X-Frame-Options "SAMEORIGIN"
   # On n'offre pas l'adresse complète de tes pages aux sites voisins.
   Header set Referrer-Policy "same-origin"
+  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=hsts
   Header set Cross-Origin-Resource-Policy "same-origin"
   Header set X-Permitted-Cross-Domain-Policies "none"
   # Une fois en HTTPS, le navigateur n'y revient plus en HTTP pendant un an.
