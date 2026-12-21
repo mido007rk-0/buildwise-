@@ -351,6 +351,63 @@ function comparableConfigurations() {
   return [...fromDatabase, ...fromBrowser];
 }
 
+/**
+ * Prépare les cellules d'une configuration pour le tableau SmartPrice.
+ * Le rendu reste identique ; le calcul est fait une seule fois par configuration.
+ */
+function comparisonCells(config) {
+  return order.map((key) => {
+    const component = part(key, config.parts[key]);
+    const price = config.prices?.[key];
+    const hasPrice = price !== '' && price !== null && price !== undefined && Number.isFinite(Number(price));
+
+    return `<div>${safe(component?.name || 'Non sélectionné')}${hasPrice
+      ? `<span class="src">${formatDzd(Number(price))}</span>`
+      : '<span class="src">Prix non renseigné</span>'}</div>`;
+  });
+}
+
+/** Calcule le total connu sans présenter un prix manquant comme un coût réel. */
+function comparisonTotal(config) {
+  return order.reduce((sum, key) => sum + (Number(config.prices?.[key]) >= 0 ? Number(config.prices[key]) : 0), 0);
+}
+
+/** Indique si les huit familles de composants possèdent un prix renseigné. */
+function hasCompleteComparisonPrices(config) {
+  return order.every((key) => config.prices?.[key] !== '' && config.prices?.[key] != null);
+}
+
+/**
+ * Cherche une mesure commune aux deux GPU dans le cache.
+ * Seules les mesures présentes dans le même jeu, la même résolution et la
+ * même qualité sont comparées.
+ */
+function commonGpuBenchmark(gpuA, gpuB) {
+  if (!gpuA || !gpuB || gpuA.slug === gpuB.slug) return null;
+
+  const entries = Object.values(DB.statsCache)
+    .filter((entry) => entry && entry.stats && entry.stats.length);
+
+  for (const entry of entries) {
+    const bySlug = Object.fromEntries(entry.stats.map((stat) => [stat.slug, stat]));
+    const statA = bySlug[gpuA.slug];
+    const statB = bySlug[gpuB.slug];
+
+    if (statA && statB) {
+      return {
+        game: entry.meta.game,
+        resolution: entry.meta.resolution,
+        settings: entry.meta.settings,
+        a: statA.avgFps,
+        b: statB.avgFps,
+        measures: statA.measures + statB.measures,
+      };
+    }
+  }
+
+  return null;
+}
+
 function compare() {
   const arr = comparableConfigurations();
   const a = arr.find((x) => x.key === state.cmpA) || arr[0];
@@ -368,42 +425,15 @@ function compare() {
     </div>`)}`;
   }
 
-  const cellsOf = (config) => order.map((key) => {
-    const component = part(key, config.parts[key]);
-    const price = config.prices?.[key];
-    const hasPrice = price !== '' && price !== null && price !== undefined && Number.isFinite(Number(price));
-
-    return `<div>${safe(component?.name || 'Non sélectionné')}${hasPrice
-      ? `<span class="src">${formatDzd(Number(price))}</span>`
-      : '<span class="src">Prix non renseigné</span>'}</div>`;
-  });
-
-  const totalA = order.reduce((sum, key) => sum + (Number(a.prices?.[key]) >= 0 ? Number(a.prices[key]) : 0), 0);
-  const totalB = order.reduce((sum, key) => sum + (Number(b.prices?.[key]) >= 0 ? Number(b.prices[key]) : 0), 0);
-  const completeA = order.every((key) => a.prices?.[key] !== '' && a.prices?.[key] != null);
-  const completeB = order.every((key) => b.prices?.[key] !== '' && b.prices?.[key] != null);
-
-  // Un écart de FPS n'est avancé que si les deux GPU ont des mesures identiques
-  // (même jeu, même résolution, même qualité) : sinon, on ne dit rien.
+  const cellsA = comparisonCells(a);
+  const cellsB = comparisonCells(b);
+  const totalA = comparisonTotal(a);
+  const totalB = comparisonTotal(b);
+  const completeA = hasCompleteComparisonPrices(a);
+  const completeB = hasCompleteComparisonPrices(b);
   const gpuA = part('gpu', a.parts.gpu);
   const gpuB = part('gpu', b.parts.gpu);
-  const gpuKey = (gpu) => gpu ? gpu.slug : null;
-  const measuredDifference = (() => {
-    if (!gpuA || !gpuB || gpuA.slug === gpuB.slug) return null;
-    const all = Object.values(DB.statsCache).filter((entry) => entry && entry.stats && entry.stats.length);
-    for (const entry of all) {
-      const byId = Object.fromEntries(entry.stats.map((s) => [s.slug, s]));
-      const s1 = byId[gpuKey(gpuA)];
-      const s2 = byId[gpuKey(gpuB)];
-      if (s1 && s2) {
-        return {
-          game: entry.meta.game, resolution: entry.meta.resolution, settings: entry.meta.settings,
-          a: s1.avgFps, b: s2.avgFps, measures: s1.measures + s2.measures,
-        };
-      }
-    }
-    return null;
-  })();
+  const measuredDifference = commonGpuBenchmark(gpuA, gpuB);
 
   return `${appHeader('SmartPrice', 'ANALYSE / 02', 'Compare tes configurations sauvegardées. Aucune performance chiffrée n’est déduite sans benchmark.')}
   ${offlineBanner()}
@@ -411,10 +441,10 @@ function compare() {
     <label>Configuration A${chooser(arr.map((x) => ({ id: x.key, name: `${x.name} (${x.source === 'base' ? 'base' : 'navigateur'})` })), a?.key, 'cmpA')}</label>
     <label>Configuration B${chooser(arr.map((x) => ({ id: x.key, name: `${x.name} (${x.source === 'base' ? 'base' : 'navigateur'})` })), b?.key, 'cmpB')}</label>
   </div>`)}
-
+  
   <div class="compare-table">
     <div class="compare-heading"><span>COMPOSANT</span><strong>${safe(a?.name)}</strong><strong>${safe(b?.name)}</strong></div>
-    ${order.map((key, index) => `<div class="compare-line"><span>${labels[key]}</span>${cellsOf(a)[index]}${cellsOf(b)[index]}</div>`).join('')}
+    ${order.map((key, index) => `<div class="compare-line"><span>${labels[key]}</span>${cellsA[index]}${cellsB[index]}</div>`).join('')}
     <div class="compare-line total-line"><span>Coût ${a.source === 'base' ? 'en base' : 'renseigné'}</span><strong>${formatDzd(totalA)} ${completeA ? '' : '(partiel)'}</strong><strong>${formatDzd(totalB)} ${completeB ? '' : '(partiel)'}</strong></div>
   </div>
 
