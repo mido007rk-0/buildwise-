@@ -100,18 +100,37 @@ const DB = {
       return false;
     }
 
-    this.fill(components.value.data.components);
-
-    if (summary.status === 'fulfilled') this.totals = summary.value.data.totals;
-    if (games.status === 'fulfilled') {
-      this.measuredGames = games.value.data.games.map((game) => game.name);
+    // Une réponse HTTP 200 ne suffit pas : vérifie le JSON avant de remplir
+    // le catalogue, sinon une réponse PHP inattendue laisse l'écran de démarrage.
+    const rows = components.value?.data?.components;
+    if (!Array.isArray(rows)) {
+      this.status = 'hors-ligne';
+      this.error = new Error('Le backend a répondu, mais la liste des composants est absente ou invalide.');
+      return false;
     }
-    if (configurations.status === 'fulfilled') {
+
+    try {
+      this.fill(rows);
+    } catch (error) {
+      this.status = 'hors-ligne';
+      this.error = new Error('Impossible de lire le catalogue : ' + (error?.message || 'réponse invalide'));
+      return false;
+    }
+
+    if (summary.status === 'fulfilled' && summary.value?.data?.totals) {
+      this.totals = summary.value.data.totals;
+    }
+    if (games.status === 'fulfilled' && Array.isArray(games.value?.data?.games)) {
+      this.measuredGames = games.value.data.games.map((game) => game.name).filter(Boolean);
+    }
+    if (configurations.status === 'fulfilled' && Array.isArray(configurations.value?.data?.configurations)) {
       this.configurations = configurations.value.data.configurations;
       this.configurationsError = '';
     } else {
       this.configurations = [];
-      this.configurationsError = configurations.reason.message;
+      this.configurationsError = configurations.status === 'rejected'
+        ? configurations.reason?.message || 'Lecture des configurations impossible.'
+        : 'Réponse des configurations invalide.';
     }
 
     this.status = 'pret';
