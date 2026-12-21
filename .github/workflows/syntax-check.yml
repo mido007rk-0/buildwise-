@@ -126,6 +126,12 @@ jobs:
 
           test -s /tmp/buildwise-home.html
 
+          # La page réellement auditée doit conserver les mêmes protections.
+          curl --silent --show-error --fail --dump-header /tmp/buildwise-index-headers.txt \
+            http://127.0.0.1:8080/index.html -o /tmp/buildwise-index.html
+          test -s /tmp/buildwise-index.html
+          grep -Eiq "^Strict-Transport-Security:" /tmp/buildwise-index-headers.txt
+
           # Vérifie les en-têtes réellement émis par le routeur Wasmer.
           # Ces contrôles empêchent une régression silencieuse des protections HTTP.
           for header in \
