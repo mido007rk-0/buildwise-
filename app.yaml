@@ -15,3 +15,9 @@ scaling:
 capabilities:
   database:
     engine: mysql
+  instaboot:
+    requests:
+      # Précharge l'interface principale.
+      - path: /index.html
+      # Précharge PHP, OpenSSL, AES-256-GCM et la connexion MySQL.
+      - path: /backend/health.php
