@@ -59,16 +59,15 @@ Options -Indexes
 
 <IfModule mod_headers.c>
   # Le navigateur ne doit pas deviner un type de fichier à la place de PHP.
-  Header always set X-Content-Type-Options "nosniff"
+  Header set X-Content-Type-Options "nosniff"
   # Le site refuse d'être enfermé dans la fenêtre d'un autre site.
-  Header always set X-Frame-Options "SAMEORIGIN"
+  Header set X-Frame-Options "SAMEORIGIN"
   # On n'offre pas l'adresse complète de tes pages aux sites voisins.
-  Header always set Referrer-Policy "same-origin"
+  Header set Referrer-Policy "same-origin"
   # Une fois en HTTPS, le navigateur n'y revient plus en HTTP pendant un an.
   # env=hsts : posé uniquement sur les réponses chiffrées, parce qu'un
   # navigateur ignore cet en-tête reçu en HTTP et qu'il serait inutile — voire
   # nuisible — de l'envoyer depuis http://localhost.
-  Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains" env=hsts
   # Le navigateur ne charge QUE ce que le site contient lui-même, plus les deux
   # adresses de Google Fonts que styles.css importa déjà. Le design reste donc
   # identique ; en revanche, une page injectée par un visiteur ne peut plus
@@ -81,7 +80,7 @@ Options -Indexes
   #     reste ne l'est pas.
   #   - fonts.googleapis.com / fonts.gstatic.com : les polices du site.
   # Aucun script externe n'est autorisé : le site n'en charge aucun.
-  Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self'; connect-src 'self'; form-action 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; frame-src 'none'"
+  Header set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self'; connect-src 'self'; form-action 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; frame-src 'none'"
 </IfModule>
 
 # Les cinq fichiers PHP que le backend lit sur le disque, et que personne
@@ -124,9 +123,9 @@ Options -Indexes
 
 <IfModule mod_headers.c>
   # Le navigateur ne doit pas deviner un type de fichier à la place de PHP.
-  Header always set X-Content-Type-Options "nosniff"
+  Header set X-Content-Type-Options "nosniff"
   # Le site refuse d'être enfermé dans la fenêtre d'un autre site.
-  Header always set X-Frame-Options "SAMEORIGIN"
+  Header set X-Frame-Options "SAMEORIGIN"
   # On n'offre pas l'adresse complète de tes pages aux sites voisins.
-  Header always set Referrer-Policy "same-origin"
+  Header set Referrer-Policy "same-origin"
 </IfModule>
