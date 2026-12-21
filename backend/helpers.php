@@ -257,7 +257,7 @@ function body_money(array $body, string $key, string $label, bool $allowNull = f
  * `$hint` explique la règle particulière au champ, car la raison d'un refus
  * n'est pas la même pour un identifiant de base que pour une mesure de FPS.
  */
-function body_positive_int(array $body, string $key, string $label, int $max = 4294967295, ?int $default = null, string $hint = 'Les identifiants de la base commencent à 1.'): ?int
+function body_positive_int(array $body, string $key, string $label, int|float $max = 4294967295, ?int $default = null, string $hint = 'Les identifiants de la base commencent à 1.'): ?int
 {
     $raw = $body[$key] ?? null;
 
