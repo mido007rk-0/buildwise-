@@ -425,7 +425,7 @@ function comparisonEmptyState() {
 }
 
 /** Construit l'écran SmartPrice à partir des deux configurations choisies. */
-function comparisonPage(a, b) {
+function comparisonPage(arr, a, b) {
   const cellsA = comparisonCells(a);
   const cellsB = comparisonCells(b);
   const totalA = comparisonTotal(a);
@@ -439,8 +439,8 @@ function comparisonPage(a, b) {
   return `${appHeader('SmartPrice', 'ANALYSE / 02', 'Compare tes configurations sauvegardées. Aucune performance chiffrée n’est déduite sans benchmark.')}
   ${offlineBanner()}
   ${panel('Sélection des configurations', `<div class="form-grid">
-    <label>Configuration A${chooser(comparableConfigurations().map((x) => ({ id: x.key, name: `${x.name} (${x.source === 'base' ? 'base' : 'navigateur'})` })), a?.key, 'cmpA')}</label>
-    <label>Configuration B${chooser(comparableConfigurations().map((x) => ({ id: x.key, name: `${x.name} (${x.source === 'base' ? 'base' : 'navigateur'})` })), b?.key, 'cmpB')}</label>
+    <label>Configuration A${chooser(arr.map((x) => ({ id: x.key, name: `${x.name} (${x.source === 'base' ? 'base' : 'navigateur'})` })), a?.key, 'cmpA')}</label>
+    <label>Configuration B${chooser(arr.map((x) => ({ id: x.key, name: `${x.name} (${x.source === 'base' ? 'base' : 'navigateur'})` })), b?.key, 'cmpB')}</label>
   </div>`)}
   
   <div class="compare-table">
@@ -467,7 +467,7 @@ function compare() {
 
   const a = arr.find((x) => x.key === state.cmpA) || arr[0];
   const b = arr.find((x) => x.key === state.cmpB) || arr[1];
-  return comparisonPage(a, b);
+  return comparisonPage(arr, a, b);
 }
 
 /* --------------------------------------------------------------------- */
