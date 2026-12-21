@@ -74,7 +74,7 @@ function migrate(bool $apply, bool $revert, bool $purge, array &$lines): bool
         return migration_schema_error($lines);
     }
 
-    $rows = db()->query('SELECT ' . CONFIG_COLUMNS . ' FROM \`configurations\` ORDER BY \`id\`')->fetchAll();
+    $rows = db()->query('SELECT ' . CONFIG_COLUMNS . ' FROM configurations ORDER BY id')->fetchAll();
     migration_append_overview($rows, $lines);
 
     if ($rows === []) {
