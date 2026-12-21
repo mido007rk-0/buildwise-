@@ -408,23 +408,24 @@ function commonGpuBenchmark(gpuA, gpuB) {
   return null;
 }
 
-function compare() {
-  const arr = comparableConfigurations();
-  const a = arr.find((x) => x.key === state.cmpA) || arr[0];
-  const b = arr.find((x) => x.key === state.cmpB) || arr[1];
+/**
+ * État vide de SmartPrice : séparé du calcul de comparaison pour garder
+ * le contrôleur compare() court et facile à relire.
+ */
+function comparisonEmptyState() {
+  return `${appHeader('SmartPrice', 'ANALYSE / 02', 'Compare tes configurations sauvegardées. Aucune performance chiffrée n’est déduite sans benchmark.')}
+  ${offlineBanner()}
+  ${panel('Deux configurations requises', `<div class="empty">
+    <div class="empty-icon">⇄</div>
+    <h3>Enregistre au moins deux configurations</h3>
+    <p>Crée tes configurations dans PC Builder pour les comparer ici. Elles sont stockées dans la table <b>configurations</b> et dans ton navigateur.</p>
+    ${DB.status === 'hors-ligne' ? '<p>La base est injoignable : enregistre au moins deux configurations locales pour comparer.</p>' : ''}
+    ${buttonRoute('builder', 'Ouvrir PC Builder')}
+  </div>`)}`;
+}
 
-  if (arr.length < 2) {
-    return `${appHeader('SmartPrice', 'ANALYSE / 02', 'Compare tes configurations sauvegardées. Aucune performance chiffrée n’est déduite sans benchmark.')}
-    ${offlineBanner()}
-    ${panel('Deux configurations requises', `<div class="empty">
-      <div class="empty-icon">⇄</div>
-      <h3>Enregistre au moins deux configurations</h3>
-      <p>Crée tes configurations dans PC Builder pour les comparer ici. Elles sont stockées dans la table <b>configurations</b> et dans ton navigateur.</p>
-      ${DB.status === 'hors-ligne' ? '<p>La base est injoignable : enregistre au moins deux configurations locales pour comparer.</p>' : ''}
-      ${buttonRoute('builder', 'Ouvrir PC Builder')}
-    </div>`)}`;
-  }
-
+/** Construit l'écran SmartPrice à partir des deux configurations choisies. */
+function comparisonPage(arr, a, b) {
   const cellsA = comparisonCells(a);
   const cellsB = comparisonCells(b);
   const totalA = comparisonTotal(a);
@@ -457,6 +458,16 @@ function compare() {
       ? `La configuration la moins chère sur la base des montants connus est ${safe(totalA <= totalB ? a.name : b.name)}. Cela ne prouve pas qu’elle est la plus performante.`
       : 'Renseigne les huit prix dans chaque configuration (en base ou à la main) pour comparer les coûts complets.'}</p></div>
   </div>`)}`;
+}
+
+/** Contrôleur : sélectionne les deux configurations puis délègue le rendu. */
+function compare() {
+  const arr = comparableConfigurations();
+  if (arr.length < 2) return comparisonEmptyState();
+
+  const a = arr.find((x) => x.key === state.cmpA) || arr[0];
+  const b = arr.find((x) => x.key === state.cmpB) || arr[1];
+  return comparisonPage(arr, a, b);
 }
 
 /* --------------------------------------------------------------------- */
