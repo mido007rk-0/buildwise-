@@ -65,6 +65,7 @@ $publicBackendEndpoints = [
     '/backend/configurations.php',
     '/backend/benchmarks.php',
     '/backend/login.php',
+    '/backend/health.php',
 ];
 
 if (str_starts_with($path, '/backend/') && preg_match('~\\.php(?:/|$)~i', $path) === 1
