@@ -1,6 +1,6 @@
 kind: wasmer.io/App.v0
 # Remplacer cette valeur par le namespace exact du compte Wasmer avant le déploiement.
-owner: YOUR_WASMER_USERNAME
+owner: mido007rk-0
 name: buildwise
 package: .
 
