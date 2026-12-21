@@ -82,7 +82,7 @@ const API = {
         error.name === 'AbortError'
           ? 'Le serveur PHP met trop de temps à répondre.'
           : 'Impossible de joindre le backend PHP.',
-        'Vérifie que Apache et MySQL sont démarrés dans XAMPP, puis ouvre backend/check.php.'
+        (window.location.hostname === 'buildwise.wasmer.app' ? 'Sur Wasmer, ouvre https://buildwise.wasmer.app/backend/health.php et transmets le résultat.' : 'Vérifie que Apache et MySQL sont démarrés dans XAMPP, puis ouvre backend/check.php.')
       );
     }
     clearTimeout(timer);
@@ -93,7 +93,7 @@ const API = {
     } catch {
       throw this.problem(
         'Le serveur a répondu sans JSON (' + response.status + ').',
-        'PHP est probablement absent ou un fichier de backend/ affiche une erreur. Ouvre backend/check.php.'
+        (window.location.hostname === 'buildwise.wasmer.app' ? 'Sur Wasmer, ouvre https://buildwise.wasmer.app/backend/health.php et transmets le résultat.' : 'PHP est probablement absent ou un fichier de backend/ affiche une erreur. Ouvre backend/check.php.')
       );
     }
 
