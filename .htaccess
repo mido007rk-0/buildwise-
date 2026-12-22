@@ -25,6 +25,9 @@ Options -Indexes
   # Le registre des tentatives de connexion ratées : jamais public.
   RewriteRule ^backend/state(/|$) - [F,L]
 
+  # Les fragments du diagnostic sont des fichiers internes, jamais des URL publiques.
+  RewriteRule ^backend/check(/|$) - [F,L]
+
   # Outils réservés au poste administrateur ou à la ligne de commande.
   # Ils ne font pas partie du site public et ne doivent jamais être servis
   # directement, même si leurs contrôles PHP restent présents.
