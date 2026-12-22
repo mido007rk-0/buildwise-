@@ -167,6 +167,7 @@ if ($connected) {
         'aucune liste de fichiers (Options -Indexes)'                  => 'Options -Indexes',
         'dossiers backups/, database/, _reference/, ancienne-version/ refusés' => 'RewriteRule ^(backups|_reference|database|ancienne-version)(/|$) - [F,L]',
         'backend/state/ (registre des connexions) refusé'              => 'RewriteRule ^backend/state(/|$) - [F,L]',
+        'backend/check/ (fragments internes du diagnostic) refusé'     => 'RewriteRule ^backend/check(/|$) - [F,L]',
         'backend/env.php et admin-credentials.php refusés'              => '^(admin-credentials|env)\\.php$',
         'config.php, auth.php, helpers.php, crypto.php, config-secrets.php refusés en URL' => '^(config|auth|helpers|crypto|config-secrets)\\.php$',
         'fichiers .sql, .log, .pem, .key refusés'                       => '\\.(sql|log|bak|old|orig|ini|sh|pem|crt|key|csr)$',
